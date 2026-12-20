@@ -71,6 +71,7 @@ class Filters:
     exclude_nouns: bool = False
     blocked: frozenset = frozenset()   # words the game rejects
     quest: str = ""              # key of QUESTS, or "" for none
+    prefer: str = ""             # pos/kind tags to rank first (combos containing one come first)
     restrict: tuple[str, ...] = ()     # keys of RESTRICTIONS; all must hold
 
     def word_ok(self, word: str, pos: str) -> bool:
@@ -134,6 +135,9 @@ class Lexicon:
     def score(self, w: str) -> int:
         return sum(SCORES.get(c, 0) for c in w)
 
+    def preferred(self, w: str, flt: Filters) -> bool:
+        return bool(flt.prefer) and any(c in flt.prefer for c in self.pos_of.get(w, ""))
+
     def word_info(self, w: str, quest: str = "") -> dict:
         info = {"w": w, "s": self.score(w), "p": self.pos_of.get(w, ""), "d": self.defs.get(w, "")}
         if quest:
@@ -177,11 +181,12 @@ class Lexicon:
         q = flt.quest
         # quest words, then words starting with one of the `start` letters, first so the limit
         # never cuts them off
-        res.sort(key=lambda w: (not quest_ok(w, q) if q else 0, w[0] not in start if start else 0,
+        res.sort(key=lambda w: (not quest_ok(w, q) if q else 0, not self.preferred(w, flt),
+                                w[0] not in start if start else 0,
                                 -len(w), -self.score(w), w))
         total = len(res)
         nq = sum(quest_ok(w, q) for w in res) if q else 0
-        return {"total": total, "quest_total": nq,
+        return {"total": total, "quest_total": nq, "pref_total": sum(self.preferred(w, flt) for w in res),
                 "words": [self.word_info(w, q) for w in res[:limit]]}
 
     # ---------- multi-word solver ----------
@@ -207,6 +212,10 @@ class Lexicon:
         quest_sigs = frozenset(s for s in sigs if any(quest_ok(w, quest) for w in self.allowed_words(s, flt))) \
             if quest else frozenset()
         pinned_q = sum(quest_ok(w, quest) for w in must_words) if quest else 0
+        prefer = flt.prefer
+        pref_sigs = frozenset(s for s in sigs if any(self.preferred(w, flt) for w in self.allowed_words(s, flt))) \
+            if prefer else frozenset()
+        pinned_p = sum(self.preferred(w, flt) for w in must_words)
         vowel_sigs = frozenset(s for s in sigs if any(w[0] in VOWELS for w in self.allowed_words(s, flt)))
         sigs = np.array(sigs, dtype=np.int64)
         orders = [
@@ -218,6 +227,8 @@ class Lexicon:
         # sorts that count words of some kind: which words count
         target = {"vowels": vowel_sigs, "quest": quest_sigs if loose else frozenset(),
                   "most": frozenset(sigs.tolist()) if loose else frozenset()}.get(sort, frozenset())
+        if prefer and not target:   # otherwise aim the extra searches at preferred-type words
+            target = pref_sigs
 
         def target_order(seed: int):   # short target words first, shuffled
             rnd = random.Random(seed)
@@ -256,8 +267,9 @@ class Lexicon:
             # last few words. With `loose`, leaving a few more letters can fit more target words.
             q = quest_sigs if (quest and not pinned_q and quest_sigs) else None
             shortest = min(int(self.sig_len[s]) for s in target)
+            most = sort == "most" and loose and not prefer
             only = np.array([s for s in sigs.tolist()
-                             if s in target and (sort != "most" or self.sig_len[s] == shortest)], dtype=np.int64)
+                             if s in target and (not most or self.sig_len[s] == shortest)], dtype=np.int64)
             wide = max(slack, 4) if loose else slack
             pin_searches.append(_Search(self, rack, allowed_left, only, wide, cap=1500 if loose else 8000))
             pin_searches.append(_Search(self, rack, allowed_left, sigs, wide, quest=q, cap=1500))
@@ -272,6 +284,9 @@ class Lexicon:
         searches = [free]
         if quest and not pinned_q and quest_sigs:
             searches.insert(0, _Search(self, rack, allowed_left, sigs, slack, quest=quest_sigs))
+        # same for preferred types: combos that must contain at least one
+        if prefer and not pinned_p and pref_sigs:
+            searches.insert(0, _Search(self, rack, allowed_left, sigs, slack, quest=pref_sigs))
         proven = False
         for i, search in enumerate(searches):
             budget = (time_limit - (time.monotonic() - t_start)) / (len(searches) - i)
@@ -296,6 +311,7 @@ class Lexicon:
             sols = [s for s in sols if s["n"]] or sols   # "use nothing" is no suggestion
         for s in sols:
             s["nq"] = pinned_q + sum(1 for sig in s["key"] if sig in quest_sigs)
+            s["np"] = pinned_p + sum(1 for sig in s["key"] if sig in pref_sigs)
             s["nv"] = sum(1 for sig in s["key"] if sig in vowel_sigs)
             s["best"] = max((int(self.sig_score[sig]) for sig in s["key"]), default=0)
         quest_lefts = [s["left_n"] for s in sols if s["nq"] > 0]
@@ -338,14 +354,19 @@ class Lexicon:
             if quest:
                 keyfns["quest_start"] = lambda s: (s["nq"] == 0, -s["start_key"][0], -s["start_key"][1],
                                                    s["left_n"], s["n"])
+        if prefer:   # quest combos first, then (after leftovers, unless loose) most preferred-type words
+            for name, fn in list(keyfns.items()):
+                keyfns["pref_" + name] = lambda s, fn=fn: (bool(quest) and s["nq"] == 0,
+                                                           0 if loose else s["left_n"], -s["np"], *fn(s))
         keep: dict[tuple, dict] = {}
         for fn in keyfns.values():
             for s in sorted(sols, key=fn)[:per_sort]:
                 keep[s["key"]] = s
         pinned_info = [self.word_info(w, quest) for w in must_words]
 
-        def word_order(w: str):   # quest words, then start-letter words, then nouns/units (unless excluding nouns)
+        def word_order(w: str):   # quest, preferred-type, start-letter words, then nouns/units
             return (not quest_ok(w, quest) if quest else 0,
+                    not self.preferred(w, flt),
                     not w.startswith(start) if start else 0,
                     not any(c in "nTH" for c in self.pos_of.get(w, "")) if not flt.exclude_nouns else 0)
 
@@ -357,11 +378,13 @@ class Lexicon:
                 groups.append([self.word_info(w, quest) for w in ws])
             out.append({"groups": groups, "left": s["left"], "left_n": s["left_n"], "n": s["n"],
                         "score": s["score"], "longest": s["longest"], "nq": s["nq"],
-                        "nv": s["nv"], "best": s["best"]})
+                        "nv": s["nv"], "best": s["best"], "np": s["np"]})
         return {
             "solutions": out,
             "pinned": pinned_info,
             "quest": quest,
+            "prefer": prefer,
+            "pref_possible": bool(pinned_p or pref_sigs),
             "quest_possible": bool(pinned_q or quest_sigs),
             "quest_best_left": min(quest_lefts, default=None),
             "best_left": min((s["left_n"] for s in out), default=None),

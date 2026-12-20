@@ -33,18 +33,25 @@
     <div class="grid">
       <div class="field">
         <span class="lbl">Word type <button id="reset-filters" class="link">reset all filters</button></span>
-        <div class="presets">
-          <button class="preset" data-preset="any">Any</button>
-          <button class="preset" data-preset="nouns" id="preset-units"></button>
-          <button class="preset" data-preset="mods" id="preset-mods">Modifiers</button>
+        <div class="presets kinds">
+          <button class="kpreset" data-kinds="TAQH">Any</button>
+          <button class="kpreset" data-kinds="T">Only towers</button>
+          <button class="kpreset" data-kinds="H">Only harvesters</button>
+          <button class="kpreset" data-kinds="AQ">Only modifiers</button>
+          <button class="kpreset" data-kinds="TAQ" title="Late game: towers and modifiers, no harvesters">No harvesters</button>
         </div>
         <div class="chips kinds">
-          <label class="chip"><input type="checkbox" value="T"> tower</label>
-          <label class="chip"><input type="checkbox" value="H"> harvester</label>
-          <label class="chip"><input type="checkbox" value="A"> action mod</label>
-          <label class="chip"><input type="checkbox" value="Q"> quality mod</label>
+          <button class="kind" data-kind="T">tower</button>
+          <button class="kind" data-kind="H">harvester</button>
+          <button class="kind" data-kind="A">action mod</button>
+          <button class="kind" data-kind="Q">quality mod</button>
         </div>
-        <small class="hint kinds">Exact unit types from the game's own data. None ticked = any.</small>
+        <small class="hint kinds">Click a type to cycle: <b>✓ allowed</b> → <b>★ preferred</b> (combos with it come first; others still fill in) → <b>✕ excluded</b> (never suggested).</small>
+        <div class="presets pos-chips">
+          <button class="preset" data-preset="any">Any</button>
+          <button class="preset" data-preset="nouns" title="Pure nouns only (a guess from grammar tags)">Nouns</button>
+          <button class="preset" data-preset="mods" title="Adjectives/adverbs, excluding anything that can be a noun">Modifiers</button>
+        </div>
         <div class="chips pos-chips">
           <label class="chip"><input type="checkbox" value="n"> noun</label>
           <label class="chip"><input type="checkbox" value="v"> verb</label>

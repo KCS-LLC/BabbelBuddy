@@ -76,6 +76,13 @@ input:focus, select:focus { outline: 2px solid var(--accent2); outline-offset: -
 .kA, .kQ { color: var(--accent2); }
 .pop .unit { margin: .4rem 0; font-size: .85rem; display: grid; gap: .15rem; }
 .pop .unit .bad { color: var(--bad); }
+/* game unit-type toggles: allowed / preferred / excluded */
+.kind[data-state="allow"] { border-color: var(--accent2); background: #1c3047; }
+.kind[data-state="prefer"] { border-color: var(--accent); background: #3a3017; color: var(--accent); font-weight: 600; }
+.kind[data-state="exclude"] { border-color: var(--bad); background: #3e1f1d; color: var(--muted); text-decoration: line-through; }
+.kpreset.active { border-color: var(--accent2); }
+.word.prefw { border-color: var(--accent); }
+.pref-group h3 { color: var(--accent); }
 #more { margin: .8rem auto 0; display: block; }
 
 .len-group { margin-bottom: 1rem; }

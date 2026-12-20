@@ -23,7 +23,8 @@ function el(tag, cls, text) {
 // ---------- persisted settings ----------
 const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends"];
 function save() {
-  const s = {tab, solveSort, findSort, startLetter, pos: chipsPos(), restrict: restrictions(), loose: $("#loose").checked,
+  const s = {tab, solveSort, findSort, startLetter, kinds,
+             pos: $$(".pos-chips input[value]:checked").map(c => c.value).join(""), restrict: restrictions(), loose: $("#loose").checked,
              sawGame: DICTS.some(d => d.game),
              exclude_nouns: $("#exclude_nouns").checked};
   FIELDS.forEach(f => s[f] = $("#" + f).value);
@@ -33,7 +34,10 @@ function load() {
   let s; try { s = JSON.parse(localStorage.getItem("babble") || "{}"); } catch { s = {}; }
   FIELDS.forEach(f => { if (s[f] != null) $("#" + f).value = s[f]; });
   if (+$("#min_len").value < 3) $("#min_len").value = 3;   // older saved settings allowed 2
-  $$(".chips input[value]").forEach(c => c.checked = (s.pos || "").includes(c.value));
+  $$(".pos-chips input[value]").forEach(c => c.checked = (s.pos || "").includes(c.value));
+  for (const k in kinds) if (KIND_STATES.includes(s.kinds?.[k])) kinds[k] = s.kinds[k];
+  if (Object.values(kinds).every(v => v === "exclude")) for (const k in kinds) kinds[k] = "allow";
+  renderKinds();
   // switch to the game's own list the first time it's available
   if (!s.sawGame && DICTS.some(d => d.game)) $("#dict").value = "game";
   syncDictMode();
@@ -53,23 +57,55 @@ function load() {
 // ---------- filters ----------
 // The game's list has exact unit types; the Scrabble lists only have grammar tags.
 const isGame = () => !!DICTS.find(d => d.id === $("#dict").value)?.game;
+// Game unit types: each is allowed, preferred (its combos listed first) or excluded.
+const KIND_STATES = ["allow", "prefer", "exclude"];
+const KIND_MARK = {allow: "✓", prefer: "★", exclude: "✕"};
+let kinds = {T: "allow", H: "allow", A: "allow", Q: "allow"};
 function chipsPos() {
-  return $$((isGame() ? ".kinds" : ".pos-chips") + " input[value]:checked").map(c => c.value).join("");
+  if (!isGame()) return $$(".pos-chips input[value]:checked").map(c => c.value).join("");
+  const ok = Object.keys(kinds).filter(k => kinds[k] !== "exclude");
+  return ok.length === 4 ? "" : ok.join("");
 }
+const preferParam = () => isGame() ? Object.keys(kinds).filter(k => kinds[k] === "prefer").join("") : "";
+function renderKinds() {
+  $$(".kind").forEach(b => {
+    const st = kinds[b.dataset.kind];
+    b.dataset.state = st;
+    b.textContent = `${KIND_MARK[st]} ${b.dataset.label}`;
+    b.title = st === "allow" ? "Allowed. Click to prefer" : st === "prefer"
+      ? "Preferred: combos with it come first. Click to exclude" : "Excluded: never suggested. Click to allow";
+  });
+  const allowed = chipsPos() || "TAQH";
+  $$(".kpreset").forEach(b => b.classList.toggle("active",
+    [...b.dataset.kinds].sort().join("") === [...allowed].sort().join("") && !preferParam()));
+}
+function kindsChanged() { renderKinds(); save(); if (clean($("#letters").value)) go(); }
+$$(".kind").forEach(b => {
+  b.dataset.label = b.textContent;
+  b.onclick = () => {
+    const k = b.dataset.kind;
+    let next = KIND_STATES[(KIND_STATES.indexOf(kinds[k]) + 1) % 3];
+    // never exclude the last allowed type
+    if (next === "exclude" && Object.keys(kinds).every(o => o === k || kinds[o] === "exclude")) next = "allow";
+    kinds[k] = next;
+    kindsChanged();
+  };
+});
+$$(".kpreset").forEach(b => b.onclick = () => {
+  for (const k in kinds) kinds[k] = b.dataset.kinds.includes(k) ? "allow" : "exclude";
+  kindsChanged();
+});
 function syncDictMode() {
   const g = isGame();
   $$(".kinds").forEach(e => e.classList.toggle("hidden", !g));
   $$(".pos-chips").forEach(e => e.classList.toggle("hidden", g));
-  $("#preset-units").textContent = g ? "Units" : "Nouns";
-  $("#preset-units").title = g ? "Towers and harvesters" : "Pure nouns only (a guess from grammar tags)";
-  $("#preset-mods").title = g ? "Action and quality modifiers" : "Adjectives/adverbs, excluding anything that can be a noun";
 }
 function restrictions() { return $$("[data-restrict]:checked").map(c => c.dataset.restrict).join(","); }
 function filterParams() {
   return {
     min_len: Math.max(3, +$("#min_len").value || 3), max_len: +$("#max_len").value || 15,
     pos: chipsPos(), exclude_nouns: !isGame() && $("#exclude_nouns").checked, dict: $("#dict").value,
-    quest: $("#quest").value, restrict: restrictions(),
+    quest: $("#quest").value, restrict: restrictions(), prefer: preferParam(),
   };
 }
 function syncQuestSort() {
@@ -79,12 +115,11 @@ function syncQuestSort() {
 }
 $("#quest").addEventListener("change", () => { syncQuestSort(); save(); if (clean($("#letters").value)) go(); });
 $$("[data-restrict]").forEach(c => c.addEventListener("change", () => { save(); if (clean($("#letters").value)) go(); }));
-$$(".preset").forEach(b => b.onclick = () => {
+$$(".preset").forEach(b => b.onclick = () => {   // grammar-tag presets (Scrabble lists)
   const p = b.dataset.preset;
-  const g = isGame();
-  const want = p === "nouns" ? (g ? "TH" : "n") : p === "mods" ? (g ? "AQ" : "ar") : "";
-  $$((g ? ".kinds" : ".pos-chips") + " input[value]").forEach(c => c.checked = want.includes(c.value));
-  if (!g) $("#exclude_nouns").checked = p === "mods";
+  const want = p === "nouns" ? "n" : p === "mods" ? "ar" : "";
+  $$(".pos-chips input[value]").forEach(c => c.checked = want.includes(c.value));
+  $("#exclude_nouns").checked = p === "mods";
   save();
 });
 
@@ -221,6 +256,8 @@ function renderSolutions() {
 
   if (d.pinned_restricted?.length)
     st.append(el("div", null, `Pinned, but breaks a level restriction: ${d.pinned_restricted.join(", ")}`));
+  if (d.prefer && !d.pref_possible)
+    st.append(el("div", null, `No preferred ${prefNames(d.prefer)} can be made from these letters.`));
   if (solveSort === "start" && startLetter && !d.solutions.some(s => startKey(s)[0] > 0))
     st.append(el("div", null, `No combo has a word starting with ${startLetter}.`));
   if (solveSort === "vowels" && !d.solutions.some(s => s.nv > 0))
@@ -230,11 +267,15 @@ function renderSolutions() {
   // sort words within each solution longest first
   sols.forEach(s => s.groups.sort((a, b) => b[0].w.length - a[0].w.length));
   const base = SORTERS[solveSort];
-  sols.sort(d.quest ? (a, b) => (b.nq > 0) - (a.nq > 0) || base(a, b) : base);
+  // quest combos first; with preferred unit types, the most preferred words next (after
+  // fewest leftovers, unless leftovers are allowed), then the chosen sort
+  const noQ = s => d.quest && !s.nq ? 1 : 0;
+  const byPref = (a, b) => !d.prefer ? 0 : (d.loose ? 0 : a.left_n - b.left_n) || b.np - a.np;
+  sols.sort((a, b) => noQ(a) - noQ(b) || byPref(a, b) || base(a, b));
   sols.slice(0, shown).forEach((s, i, arr) => {
-    if (d.quest && s.nq === 0 && (i === 0 || arr[i - 1].nq > 0))
+    if (noQ(s) && (i === 0 || !noQ(arr[i - 1])))
       list.append(el("div", "divider", "Without a ★ quest word"));
-    list.append(solutionRow(s, i, d.pinned));
+    list.append(solutionRow(s, i, d.pinned, d.prefer));
   });
   if (sols.length > shown) {
     const m = $("#more");
@@ -243,7 +284,8 @@ function renderSolutions() {
   }
 }
 
-function solutionRow(s, i, pinned) {
+const prefNames = p => [...p].map(k => POS_NAMES[k]).join(" or ");
+function solutionRow(s, i, pinned, prefer = "") {
   const row = el("div", "sol");
   row.append(el("span", "rank", "#" + (i + 1)));
   for (const p of pinned) row.append(wordChip(p, [p], true));
@@ -252,6 +294,7 @@ function solutionRow(s, i, pinned) {
     const shownWord = (L && !g[0].q && g.find(x => L.includes(x.w[0]))) || g[0];
     const chip = wordChip(shownWord, g);
     if (L ? L.includes(shownWord.w[0]) : solveSort === "best" && shownWord.s === s.best) chip.classList.add("startw");
+    if (prefer && prefer.includes(shownWord.p)) chip.classList.add("prefw");
     row.append(chip);
   }
   if (s.left_n) {
@@ -262,7 +305,8 @@ function solutionRow(s, i, pinned) {
   row.append(el("span", "meta", `${s.n + pinned.length} words · ${s.score} pts · longest ${s.longest}` +
                                 (solveSort === "best" ? ` · best word ${s.best} pts` : "") +
                                 (solveSort === "vowels" ? ` · ${s.nv} start with a vowel` : "") +
-                                (solveData.quest ? ` · ${s.nq} ★` : "")));
+                                (solveData.quest ? ` · ${s.nq} ★` : "") +
+                                (prefer ? ` · ${s.np} ${prefNames(prefer)}` : "")));
   return row;
 }
 
@@ -360,6 +404,18 @@ function renderWords() {
     g.append(l);
     out.append(g);
     words = words.filter(w => !w.q);
+  }
+  const prefer = preferParam();
+  const prefWords = prefer ? words.filter(w => prefer.includes(w.p)) : [];
+  if (prefer) {
+    const g = el("div", "len-group pref-group");
+    g.append(el("h3", null, `★ Preferred: ${prefNames(prefer)} (${prefWords.length})`));
+    const l = el("div", "list");
+    if (prefWords.length) prefWords.forEach(w => l.append(finderChip(w)));
+    else l.append(el("span", "hint", "None from these letters."));
+    g.append(l);
+    out.append(g);
+    words = words.filter(w => !prefer.includes(w.p));
   }
   const first = findStart();
   if (first) {
@@ -504,9 +560,11 @@ $("#clear").onclick = () => {
   $("#letters").focus();
 };
 $("#reset-filters").onclick = () => {
-  $$(".chips input[value]").forEach(c => c.checked = false);
+  $$(".pos-chips input[value]").forEach(c => c.checked = false);
   $("#exclude_nouns").checked = false;
   $$("[data-restrict]").forEach(c => c.checked = false);
+  for (const k in kinds) kinds[k] = "allow";
+  renderKinds();
   $("#min_len").value = 3; $("#max_len").value = 15;
   $("#slack").value = "0"; $("#time_limit").value = "3"; $("#quest").value = "";
   syncQuestSort();
