@@ -1,0 +1,37 @@
+"""The game's own dictionary: StreamingAssets/units.json from a Towers of Babble install.
+
+Every word the game accepts is in it, with its unit type and stats. The file belongs to the
+game's developers, so it is never shipped: each player copies theirs into the game/ folder.
+"""
+from __future__ import annotations
+
+import json
+import os
+
+# unit type -> the one-letter tag used in a word's "pos" field (uppercase, unlike the
+# lowercase part-of-speech tags of the Scrabble lists)
+KINDS = {"TOWER": "T", "HARVESTER": "H", "MODIFIER_ACTION": "A", "MODIFIER_QUALITY": "Q"}
+MAX_LEN = 15
+
+
+def load(path: str, defs: dict[str, str]) -> tuple[list[tuple[str, str, str]], dict[str, str]]:
+    """(word, kind tag, definition) rows plus each word's stats as compact JSON.
+    Definitions are borrowed from `defs`, since the game file has none."""
+    with open(path, encoding="utf-8") as f:
+        units = json.load(f)["units"]
+    rows, stats = [], {}
+    for u in units:
+        w = str(u.get("word", "")).upper()
+        tag = KINDS.get(u.get("kind"))
+        if not tag or not (w.isascii() and w.isalpha()) or len(w) > MAX_LEN:
+            continue
+        rows.append((w, tag, defs.get(w, "")))
+        u = {k: v for k, v in u.items() if k not in ("word", "scrabble")}
+        stats[w] = json.dumps(u, separators=(",", ":"))
+    rows.sort()
+    return rows, stats
+
+
+def find(game_dir: str) -> str | None:
+    path = os.path.join(game_dir, "units.json")
+    return path if os.path.isfile(path) else None

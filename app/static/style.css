@@ -70,6 +70,12 @@ input:focus, select:focus { outline: 2px solid var(--accent2); outline-offset: -
 .word .alt { font-size: .7rem; color: var(--accent2); font-family: system-ui, sans-serif; font-weight: 500; }
 .pos { font-size: .62rem; font-family: system-ui, sans-serif; color: var(--muted); font-weight: 500; letter-spacing: 0; }
 .pos .n { color: var(--good); }
+/* the game's unit types */
+.kT { color: var(--good); }
+.kH { color: #d9a54a; }
+.kA, .kQ { color: var(--accent2); }
+.pop .unit { margin: .4rem 0; font-size: .85rem; display: grid; gap: .15rem; }
+.pop .unit .bad { color: var(--bad); }
 #more { margin: .8rem auto 0; display: block; }
 
 .len-group { margin-bottom: 1rem; }

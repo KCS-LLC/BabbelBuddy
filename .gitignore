@@ -1,6 +1,10 @@
 # copyrighted word lists: downloaded at build time by tools/fetch_lists.py
 data/*
 !data/enable.txt
+# the game's own data files (copyrighted; each player supplies their own)
+units.json
+game/*
+!game/README.md
 # runtime state (blocked words)
 state/
 __pycache__/

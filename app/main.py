@@ -7,22 +7,42 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from solver import MIN_LEN, QUESTS, RESTRICTIONS, Filters, Lexicon, letters_only, restrictions_ok
+import game
+from solver import MIN_LEN, QUESTS, RESTRICTIONS, Filters, Lexicon, letters_only, read_tsv, restrictions_ok
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS_DIR = os.environ.get("LISTS_DIR", os.path.join(HERE, "lists"))
 STATE_DIR = os.environ.get("STATE_DIR", "/data")
+GAME_DIR = os.environ.get("GAME_DIR", "/game")
 BLOCK_FILE = os.path.join(STATE_DIR, "blocked.txt")
 MAX_RACK = 80
+POS_TAGS = "nvarx" + "".join(game.KINDS.values())
 
 with open(os.path.join(LISTS_DIR, "dicts.json")) as f:
     DICTS = json.load(f)
+# the game's own word list, if the player supplied units.json
+GAME_FILE = game.find(GAME_DIR)
+if GAME_FILE:
+    DICTS.insert(0, {"id": "game", "label": "Towers of Babble (game data)", "count": None, "game": True})
 DICT_IDS = [d["id"] for d in DICTS]
-DEFAULT_DICT = os.environ.get("DEFAULT_DICT", "nwl2023")
+DEFAULT_DICT = os.environ.get("DEFAULT_DICT") or ("game" if GAME_FILE else "nwl2023")
+if DEFAULT_DICT not in DICT_IDS:
+    DEFAULT_DICT = DICT_IDS[0]
 
 _lex: dict[str, Lexicon] = {}
 _sets: dict[str, frozenset] = {}
 _lock = threading.Lock()
+
+
+def load_game() -> Lexicon:
+    defs: dict[str, str] = {}
+    for d in ("csw21", "nwl2023"):   # borrow definitions; NWL's win where both have one
+        path = os.path.join(LISTS_DIR, f"words-{d}.tsv")
+        if os.path.exists(path):
+            defs.update((w, df) for w, _, df in read_tsv(path) if df)
+    rows, stats = game.load(GAME_FILE, defs)
+    DICTS[0]["count"] = sum(1 for r in rows if len(r[0]) >= MIN_LEN)
+    return Lexicon(rows=rows, units=stats)
 
 
 def get_lex(dict_id: str) -> Lexicon:
@@ -30,15 +50,19 @@ def get_lex(dict_id: str) -> Lexicon:
         raise HTTPException(400, f"unknown dictionary {dict_id}")
     with _lock:
         if dict_id not in _lex:
-            _lex[dict_id] = Lexicon(os.path.join(LISTS_DIR, f"words-{dict_id}.tsv"))
+            _lex[dict_id] = load_game() if dict_id == "game" else \
+                Lexicon(os.path.join(LISTS_DIR, f"words-{dict_id}.tsv"))
         return _lex[dict_id]
 
 
 def word_set(dict_id: str) -> frozenset:
     """Just the words of a list, for membership checks without building a full Lexicon."""
     if dict_id not in _sets:
-        with open(os.path.join(LISTS_DIR, f"words-{dict_id}.tsv"), encoding="utf-8") as f:
-            _sets[dict_id] = frozenset(line.split("\t", 1)[0] for line in f)
+        if dict_id == "game":
+            _sets[dict_id] = frozenset(get_lex("game").words)
+        else:
+            with open(os.path.join(LISTS_DIR, f"words-{dict_id}.tsv"), encoding="utf-8") as f:
+                _sets[dict_id] = frozenset(line.split("\t", 1)[0] for line in f)
     return _sets[dict_id]
 
 
@@ -73,7 +97,7 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 def make_filters(min_len: int, max_len: int, pos: str, exclude_nouns: bool, quest: str = "",
                  restrict: str = "") -> Filters:
     return Filters(min_len=max(MIN_LEN, min_len), max_len=min(15, max_len),
-                   include_pos="".join(c for c in pos if c in "nvarx"),
+                   include_pos="".join(c for c in pos if c in POS_TAGS),
                    exclude_nouns=exclude_nouns, blocked=blocked(),
                    quest=quest if quest in QUESTS else "",
                    restrict=tuple(r for r in RESTRICTIONS if r in restrict.split(",")))
@@ -91,6 +115,8 @@ def favicon():
 
 @app.get("/api/dicts")
 def dicts():
+    if GAME_FILE:
+        get_lex("game")   # fills in its word count
     return {"dicts": DICTS, "default": DEFAULT_DICT}
 
 
@@ -150,6 +176,9 @@ def check(word: str, dict: str = DEFAULT_DICT):
             if other and other.defs.get(w):
                 info = {**info, "d": other.defs[w], "p": info["p"] or other.pos_of[w]}
                 break
+    unit = get_lex("game").units.get(w) if GAME_FILE else None
+    if unit:   # the game's type and stats, whichever list is selected
+        info = {**info, "unit": json.loads(unit), "kind": get_lex("game").pos_of[w]}
     return {**info, "in": [d for d in DICT_IDS if w in word_set(d)], "blocked": w in blocked()}
 
 

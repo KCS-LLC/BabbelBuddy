@@ -90,17 +90,25 @@ class Filters:
         return restrictions_ok(word, self.restrict)
 
 
+def read_tsv(path: str):
+    """(word, pos, definition) rows of a built word list."""
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            yield line.rstrip("\n").split("\t", 2)
+
+
 class Lexicon:
-    def __init__(self, path: str):
+    def __init__(self, path: str | None = None, rows=None, units: dict[str, str] | None = None):
+        """From a built word-list file, or from (word, pos, definition) rows. `units` maps a
+        word to its game stats (compact JSON) when the list is the game's own data."""
         self.words: list[str] = []
         self.pos: list[str] = []
         self.defs: dict[str, str] = {}
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                w, p, d = line.rstrip("\n").split("\t", 2)
-                self.words.append(w)
-                self.pos.append(p)
-                self.defs[w] = d
+        self.units = units or {}
+        for w, p, d in (rows if rows is not None else read_tsv(path)):
+            self.words.append(w)
+            self.pos.append(p)
+            self.defs[w] = d
         self.pos_of = dict(zip(self.words, self.pos))
         # group anagrams by signature
         groups: dict[str, list[int]] = {}
@@ -336,10 +344,10 @@ class Lexicon:
                 keep[s["key"]] = s
         pinned_info = [self.word_info(w, quest) for w in must_words]
 
-        def word_order(w: str):   # quest words, then start-letter words, then nouns (unless excluding nouns)
+        def word_order(w: str):   # quest words, then start-letter words, then nouns/units (unless excluding nouns)
             return (not quest_ok(w, quest) if quest else 0,
                     not w.startswith(start) if start else 0,
-                    ("n" not in self.pos_of.get(w, "")) if not flt.exclude_nouns else 0)
+                    not any(c in "nTH" for c in self.pos_of.get(w, "")) if not flt.exclude_nouns else 0)
 
         out = []
         for s in keep.values():

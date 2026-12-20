@@ -35,10 +35,17 @@
         <span class="lbl">Word type <button id="reset-filters" class="link">reset all filters</button></span>
         <div class="presets">
           <button class="preset" data-preset="any">Any</button>
-          <button class="preset" data-preset="nouns" title="Pure nouns only: words that can also be a verb/adj/etc. become modifiers in the game">Nouns</button>
-          <button class="preset" data-preset="mods" title="Adjectives/adverbs, excluding anything that can be a noun">Modifiers</button>
+          <button class="preset" data-preset="nouns" id="preset-units"></button>
+          <button class="preset" data-preset="mods" id="preset-mods">Modifiers</button>
         </div>
-        <div class="chips">
+        <div class="chips kinds">
+          <label class="chip"><input type="checkbox" value="T"> tower</label>
+          <label class="chip"><input type="checkbox" value="H"> harvester</label>
+          <label class="chip"><input type="checkbox" value="A"> action mod</label>
+          <label class="chip"><input type="checkbox" value="Q"> quality mod</label>
+        </div>
+        <small class="hint kinds">Exact unit types from the game's own data. None ticked = any.</small>
+        <div class="chips pos-chips">
           <label class="chip"><input type="checkbox" value="n"> noun</label>
           <label class="chip"><input type="checkbox" value="v"> verb</label>
           <label class="chip"><input type="checkbox" value="a"> adj</label>
@@ -46,7 +53,7 @@
           <label class="chip"><input type="checkbox" value="x"> other</label>
           <label class="chip warn"><input type="checkbox" id="exclude_nouns"> exclude nouns</label>
         </div>
-        <small class="hint">Ticked chips mean "can be". None ticked = any. Noun alone = pure nouns only (the game makes a word that can also be a verb/adj/etc. a modifier). Tags are approximate (Collins + WordNet).</small>
+        <small class="hint pos-chips">Ticked chips mean "can be". None ticked = any. Noun alone = pure nouns only. These are guesses from grammar tags; pick the "Towers of Babble (game data)" dictionary for the game's real unit types.</small>
       </div>
       <div class="field">
         <span class="lbl">Dictionary</span>

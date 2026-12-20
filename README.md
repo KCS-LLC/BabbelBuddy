@@ -1,6 +1,8 @@
 # Babble Helper
 
-A self-hosted word finder and multi-word solver for **Towers of Babble**. Enter all your letter tiles and it finds the set of words that leaves the fewest letters unused. It can also aim for quest words, nouns (towers) or modifiers, or words that start with a given letter.
+A self-hosted word finder and multi-word solver for **Towers of Babble**. Enter all your letter tiles and it finds the set of words that leaves the fewest letters unused. It can also aim for quest words, units (towers and harvesters) or modifiers, or words that start with a given letter.
+
+**Best with the game's own word list:** copy `units.json` from your game install into the `game/` folder ([how](game/README.md)). Then the helper only suggests words the game accepts, and knows exactly which words are towers, harvesters or modifiers.
 
 <img src="app/static/apple-touch-icon.png" width="64" alt="icon">
 
@@ -14,12 +16,12 @@ A self-hosted word finder and multi-word solver for **Towers of Babble**. Enter 
   - **Pinned words** go into every combo. **Must-use letters** can't be left over.
   - **Near-misses** shows combos with 1 to 3 more letters left over than the best.
 - **Word finder.** Lists every single word your letters can make, with starts/contains/ends filters.
-- **Word types.** "Nouns" and "Modifiers" presets: nouns build towers, modifiers buff them without adding a tower. "Nouns" means *pure* nouns: the game treats a word that can also be a verb, adjective, etc. as a modifier, so those are left out. Tags come from the Scrabble lists plus WordNet, so they're approximate.
+- **Word types.** With the game's list: filter by tower, harvester, action modifier or quality modifier, with "Units" and "Modifiers" presets. Modifiers buff your units without adding one that may reroute enemies. Without it, the Scrabble lists fall back to grammar tags (Scrabble lists plus WordNet), which only roughly match the game.
 - **Quests.** Palindrome, 3+ or 4+ of one letter, Y is the only vowel, double pair, book end, vowel heavy. Quest words (★) and combos containing them sort to the top.
 - **Level restrictions.** For levels that limit which words you can play: every word must use the same letter twice, or must contain a letter worth more than 1 point. Words that break a ticked rule are hidden.
-- **Dictionaries.** NWL2023 (default), TWL2016, Collins CSW21, OSPD5, ENABLE, Words With Friends. A **word check** shows which lists contain a word.
+- **Dictionaries.** The game's own list (default when `game/units.json` is present), NWL2023 (default otherwise), TWL2016, Collins CSW21, OSPD5, ENABLE, Words With Friends. A **word check** shows which lists contain a word.
 - **Blocklist.** "Game rejects this" hides a word from all results, and the list persists across restarts.
-- Clicking any word shows its definition, score and anagrams. Words are 3 to 15 letters, as in the game.
+- Clicking any word shows its definition, score and anagrams, plus its game type and stats (damage, range, buffs, cost) with the game's list. Words are 3 to 15 letters, as in the game.
 
 ## Run it
 
@@ -33,7 +35,9 @@ docker compose up -d --build
 
 Then open <http://localhost:8090>. The first build takes a minute or two: it downloads the word lists and tags them.
 
-To change the port, edit `ports` in `compose.yaml`. To change the default dictionary, set `DEFAULT_DICT` there (`nwl2023`, `twl2016`, `csw21`, `ospd5`, `enable`, `wwf`).
+Then copy the game's `units.json` into `game/` and run `docker compose restart` ([details](game/README.md)).
+
+To change the port, edit `ports` in `compose.yaml`. To change the default dictionary, set `DEFAULT_DICT` there (`game`, `nwl2023`, `twl2016`, `csw21`, `ospd5`, `enable`, `wwf`).
 
 Blocked words are stored in `state/blocked.txt`.
 
@@ -47,7 +51,8 @@ Blocked words are stored in `state/blocked.txt`.
      cd $HOME\Downloads\BabbelBuddy-main
      docker compose up -d --build
      ```
-3. Open <http://localhost:8090>.
+3. Copy `units.json` from `C:\Program Files (x86)\Steam\steamapps\common\Towers of Babble\TowersOfBabble_Data\StreamingAssets` into the `game` folder, then run `docker compose restart`.
+4. Open <http://localhost:8090>.
 
 Docker Desktop restarts the app automatically whenever Docker is running.
 
@@ -59,13 +64,13 @@ git pull                             # update (or download a fresh ZIP)
 docker compose up -d --build         # rebuild and start
 ```
 
-Your blocked words in `state/` are kept across `git pull` updates. If you update with a fresh ZIP, copy the old `state` folder into the new one.
+Your blocked words in `state/` and the game file in `game/` are kept across `git pull` updates. If you update with a fresh ZIP, copy the old `state` and `game` folders into the new one.
 
 ## Word lists
 
 The Scrabble tournament lists are copyrighted, so they are **not included in this repo**. `tools/fetch_lists.py` downloads them during the Docker build from a pinned commit of [scrabblewords/scrabblewords](https://github.com/scrabblewords/scrabblewords) and checks each file's SHA-256 hash. Only ENABLE, which is public domain, ships in `data/`.
 
-We don't know exactly which list the game uses. If it rejects a word the helper suggests, block the word, and try the word check to see which list matches the game best.
+The game uses its own list, close to NWL2023 but not the same: about 3,300 of its words aren't in NWL2023, and about 4,400 NWL2023 words aren't in the game. With `game/units.json` you get the exact list. It is the game developers' data, so it's never committed here, and `.gitignore` keeps it out. With a Scrabble list instead, block any word the game rejects.
 
 ## How the solver works
 

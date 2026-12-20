@@ -2,3 +2,5 @@
 *.pyc
 state/
 .git/
+game/
+units.json

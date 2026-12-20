@@ -2,7 +2,9 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const SCORES = {A:1,B:3,C:3,D:2,E:1,F:4,G:2,H:4,I:1,J:8,K:5,L:1,M:3,N:1,O:1,P:3,Q:10,R:1,S:1,T:1,U:1,V:4,W:4,X:8,Y:4,Z:10};
-const POS_NAMES = {n: "noun", v: "verb", a: "adj", r: "adv", x: "other"};
+const POS_NAMES = {n: "noun", v: "verb", a: "adj", r: "adv", x: "other",
+                   T: "tower", H: "harvester", A: "action modifier", Q: "quality modifier"};
+const KIND_BADGE = {T: "tower", H: "harv", A: "act", Q: "qual"};
 const PAGE = 50;
 const VOWELS = "AEIOU";
 
@@ -22,6 +24,7 @@ function el(tag, cls, text) {
 const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, pos: chipsPos(), restrict: restrictions(), loose: $("#loose").checked,
+             sawGame: DICTS.some(d => d.game),
              exclude_nouns: $("#exclude_nouns").checked};
   FIELDS.forEach(f => s[f] = $("#" + f).value);
   localStorage.setItem("babble", JSON.stringify(s));
@@ -31,6 +34,9 @@ function load() {
   FIELDS.forEach(f => { if (s[f] != null) $("#" + f).value = s[f]; });
   if (+$("#min_len").value < 3) $("#min_len").value = 3;   // older saved settings allowed 2
   $$(".chips input[value]").forEach(c => c.checked = (s.pos || "").includes(c.value));
+  // switch to the game's own list the first time it's available
+  if (!s.sawGame && DICTS.some(d => d.game)) $("#dict").value = "game";
+  syncDictMode();
   $("#exclude_nouns").checked = !!s.exclude_nouns;
   $$("[data-restrict]").forEach(c => c.checked = (s.restrict || "").split(",").includes(c.dataset.restrict));
   if (s.solveSort) solveSort = s.solveSort === "score" ? "best" : s.solveSort;   // "Top score" became "Best word"
@@ -45,12 +51,24 @@ function load() {
 }
 
 // ---------- filters ----------
-function chipsPos() { return $$(".chips input[value]:checked").map(c => c.value).join(""); }
+// The game's list has exact unit types; the Scrabble lists only have grammar tags.
+const isGame = () => !!DICTS.find(d => d.id === $("#dict").value)?.game;
+function chipsPos() {
+  return $$((isGame() ? ".kinds" : ".pos-chips") + " input[value]:checked").map(c => c.value).join("");
+}
+function syncDictMode() {
+  const g = isGame();
+  $$(".kinds").forEach(e => e.classList.toggle("hidden", !g));
+  $$(".pos-chips").forEach(e => e.classList.toggle("hidden", g));
+  $("#preset-units").textContent = g ? "Units" : "Nouns";
+  $("#preset-units").title = g ? "Towers and harvesters" : "Pure nouns only (a guess from grammar tags)";
+  $("#preset-mods").title = g ? "Action and quality modifiers" : "Adjectives/adverbs, excluding anything that can be a noun";
+}
 function restrictions() { return $$("[data-restrict]:checked").map(c => c.dataset.restrict).join(","); }
 function filterParams() {
   return {
     min_len: Math.max(3, +$("#min_len").value || 3), max_len: +$("#max_len").value || 15,
-    pos: chipsPos(), exclude_nouns: $("#exclude_nouns").checked, dict: $("#dict").value,
+    pos: chipsPos(), exclude_nouns: !isGame() && $("#exclude_nouns").checked, dict: $("#dict").value,
     quest: $("#quest").value, restrict: restrictions(),
   };
 }
@@ -63,9 +81,10 @@ $("#quest").addEventListener("change", () => { syncQuestSort(); save(); if (clea
 $$("[data-restrict]").forEach(c => c.addEventListener("change", () => { save(); if (clean($("#letters").value)) go(); }));
 $$(".preset").forEach(b => b.onclick = () => {
   const p = b.dataset.preset;
-  const want = p === "nouns" ? "n" : p === "mods" ? "ar" : "";
-  $$(".chips input[value]").forEach(c => c.checked = want.includes(c.value));
-  $("#exclude_nouns").checked = p === "mods";
+  const g = isGame();
+  const want = p === "nouns" ? (g ? "TH" : "n") : p === "mods" ? (g ? "AQ" : "ar") : "";
+  $$((g ? ".kinds" : ".pos-chips") + " input[value]").forEach(c => c.checked = want.includes(c.value));
+  if (!g) $("#exclude_nouns").checked = p === "mods";
   save();
 });
 
@@ -249,6 +268,10 @@ function solutionRow(s, i, pinned) {
 
 function posBadge(p) {
   const b = el("span", "pos");
+  if (KIND_BADGE[p]) {   // the game's unit type
+    b.append(el("span", "k" + p, KIND_BADGE[p]));
+    return b;
+  }
   [...p].forEach((c, i) => {
     const t = el("span", c === "n" ? "n" : null, (i ? "/" : "") + (c === "n" ? "N" : c));
     b.append(t);
@@ -399,9 +422,15 @@ function showPop(anchor, info, alts) {
     });
     pop.append(a);
   }
+  const stats = el("div", "unit");
   const lists = el("div", "lists hint", "checking lists…");
-  pop.append(lists);
-  checkWord(info.w).then(r => { if (r) lists.replaceChildren(listMembership(r)); });
+  pop.append(stats, lists);
+  checkWord(info.w).then(r => {
+    if (!r) return;
+    lists.replaceChildren(listMembership(r));
+    if (r.unit) stats.replaceChildren(...unitStats(r.unit, r.kind));
+    else if (DICTS.some(d => d.game)) stats.replaceChildren(el("b", "bad", "Not in the game's word list"));
+  });
   const act = el("div", "actions");
   const pin = el("button", null, "Pin & re-solve");
   pin.onclick = () => {
@@ -425,6 +454,30 @@ function showPop(anchor, info, alts) {
   if (y + ph > window.innerHeight - 8) y = Math.max(8, r.top - ph - 6);
   pop.style.left = Math.max(8, x) + "px";
   pop.style.top = y + "px";
+}
+// The game's stats for a word, as lines for the popover
+const num = v => +(+v).toFixed(2);
+function unitStats(u, kind) {
+  const lines = [];
+  const head = el("div");
+  head.append(el("b", "k" + kind, POS_NAMES[kind] || kind), ` · cost ${num(u.budget)}`);
+  lines.push(head);
+  if (kind === "T")
+    lines.push(el("div", null, `${num(u.damage)} damage every ${num(u.attackInterval)}s ` +
+      `(${num(u.damage / u.attackInterval)}/s) · range ${num(u.range)} · health ${num(u.health)}` +
+      (u.armor != null ? ` · armor ${num(u.armor)}` : "") + (u.targeting ? ` · targets ${u.targeting}` : "")));
+  if (kind === "H")
+    lines.push(el("div", null, `+${num(u.harvestAmount)} ${(u.harvestResources || []).join("/")} every ` +
+      `${num(u.harvestInterval)}s · range ${num(u.harvestRange)} · health ${num(u.health)}`));
+  if (u.specials?.length)
+    lines.push(el("div", null, "Specials: " + u.specials.map(s => `${s.name.replace(/_/g, " ")} ${num(s.value)}`).join(", ")));
+  if (u.deltas?.length)
+    lines.push(el("div", null, "Buff: " + u.deltas.map(d => {
+      const stat = d.stat.replace(/_/g, " ");
+      return d.op === "add" ? `${stat} +${num(d.value)}` : d.op === "mult" ? `${stat} ×${num(d.value)}`
+        : `grants ${stat} ${num(d.value)}`;
+    }).join(", ")));
+  return lines;
 }
 function hidePop() { pop.classList.add("hidden"); }
 document.addEventListener("click", e => { if (!pop.contains(e.target)) hidePop(); });
@@ -474,7 +527,7 @@ async function loadDicts() {
   }));
   sel.value = r.default;
 }
-$("#dict").addEventListener("change", () => { save(); if (clean($("#letters").value)) go(); });
+$("#dict").addEventListener("change", () => { syncDictMode(); save(); if (clean($("#letters").value)) go(); });
 
 async function checkWord(w) {
   try { return await (await fetch(`/api/check?word=${encodeURIComponent(w)}&dict=${$("#dict").value}`)).json(); }
@@ -531,6 +584,6 @@ $("#block-word").addEventListener("keydown", e => { if (e.key === "Enter") $("#b
   await loadDicts();
   const defaultDict = $("#dict").value;
   load();
-  if (!$("#dict").value) $("#dict").value = defaultDict;   // saved list no longer exists
+  if (!$("#dict").value) { $("#dict").value = defaultDict; syncDictMode(); }   // saved list no longer exists
   renderBlocked((await (await fetch("/api/blocked")).json()).words);
 })();
