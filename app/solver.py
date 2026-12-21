@@ -31,13 +31,17 @@ def counts_to_str(v) -> str:
 
 QUESTS = {"pal": "Palindrome", "rep3": "3+ of one letter", "rep4": "4+ of one letter",
           "yonly": "Y is the only vowel", "pair2": "Double pair", "bookend": "Book end",
-          "vheavy": "Vowel heavy"}
+          "vheavy": "Vowel heavy", "cursed": "Cursed word"}
+# the game's cursed words (game/cursed_words.txt), filled in by main.py when present
+CURSED: set[str] = set()
 MIN_LEN = 3   # the game rejects words shorter than this
 
 
 def quest_ok(word: str, quest: str) -> bool:
     if quest == "pal":
         return word == word[::-1]
+    if quest == "cursed":
+        return word in CURSED
     if quest == "yonly":
         return "Y" in word and not any(v in word for v in "AEIOU")
     if quest == "pair2":   # two different letters each appearing at least twice, anywhere

@@ -32,6 +32,15 @@ def load(path: str, defs: dict[str, str]) -> tuple[list[tuple[str, str, str]], d
     return rows, stats
 
 
+def load_cursed(game_dir: str) -> set[str]:
+    """The game's cursed words (StreamingAssets/cursed_words.txt), one per line."""
+    path = os.path.join(game_dir, "cursed_words.txt")
+    if not os.path.isfile(path):
+        return set()
+    with open(path, encoding="utf-8-sig") as f:
+        return {w for w in (line.strip().upper() for line in f) if w.isascii() and w.isalpha()}
+
+
 def find(game_dir: str) -> str | None:
     path = os.path.join(game_dir, "units.json")
     return path if os.path.isfile(path) else None

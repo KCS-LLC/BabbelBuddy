@@ -34,6 +34,7 @@ function load() {
   let s; try { s = JSON.parse(localStorage.getItem("babble") || "{}"); } catch { s = {}; }
   FIELDS.forEach(f => { if (s[f] != null) $("#" + f).value = s[f]; });
   if (+$("#min_len").value < 3) $("#min_len").value = 3;   // older saved settings allowed 2
+  if ($("#quest").selectedIndex < 0) $("#quest").value = "";   // saved quest no longer offered
   $$(".pos-chips input[value]").forEach(c => c.checked = (s.pos || "").includes(c.value));
   for (const k in kinds) if (KIND_STATES.includes(s.kinds?.[k])) kinds[k] = s.kinds[k];
   if (Object.values(kinds).every(v => v === "exclude")) for (const k in kinds) kinds[k] = "allow";
@@ -584,6 +585,9 @@ async function loadDicts() {
     return o;
   }));
   sel.value = r.default;
+  // the cursed-word quest needs the game's cursed_words.txt
+  if (r.cursed) $("#quest-cursed").hidden = false;
+  else $("#quest-cursed").remove();
 }
 $("#dict").addEventListener("change", () => { syncDictMode(); save(); if (clean($("#letters").value)) go(); });
 

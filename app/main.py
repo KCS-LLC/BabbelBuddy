@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import game
+import solver
 from solver import MIN_LEN, QUESTS, RESTRICTIONS, Filters, Lexicon, letters_only, read_tsv, restrictions_ok
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,6 +25,7 @@ with open(os.path.join(LISTS_DIR, "dicts.json")) as f:
 GAME_FILE = game.find(GAME_DIR)
 if GAME_FILE:
     DICTS.insert(0, {"id": "game", "label": "Towers of Babble (game data)", "count": None, "game": True})
+solver.CURSED.update(game.load_cursed(GAME_DIR))   # enables the "cursed word" quest
 DICT_IDS = [d["id"] for d in DICTS]
 DEFAULT_DICT = os.environ.get("DEFAULT_DICT") or ("game" if GAME_FILE else "nwl2023")
 if DEFAULT_DICT not in DICT_IDS:
@@ -118,7 +120,7 @@ def favicon():
 def dicts():
     if GAME_FILE:
         get_lex("game")   # fills in its word count
-    return {"dicts": DICTS, "default": DEFAULT_DICT}
+    return {"dicts": DICTS, "default": DEFAULT_DICT, "cursed": len(solver.CURSED)}
 
 
 @app.get("/api/words")

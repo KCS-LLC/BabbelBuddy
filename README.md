@@ -17,7 +17,7 @@ A self-hosted word finder and multi-word solver for **Towers of Babble**. Enter 
   - **Near-misses** shows combos with 1 to 3 more letters left over than the best.
 - **Word finder.** Lists every single word your letters can make, with starts/contains/ends filters.
 - **Word types.** With the game's list, each type (tower, harvester, action modifier, quality modifier) can be **allowed**, **preferred** (combos with the most of it come first, and other types still fill in) or **excluded**. Presets: only towers, only harvesters, only modifiers, no harvesters. For example, prefer harvesters early in a run, then exclude them later. Modifiers buff your units without adding one that may reroute enemies. Without it, the Scrabble lists fall back to grammar tags (Scrabble lists plus WordNet), which only roughly match the game.
-- **Quests.** Palindrome, 3+ or 4+ of one letter, Y is the only vowel, double pair, book end, vowel heavy. Quest words (★) and combos containing them sort to the top.
+- **Quests.** Palindrome, 3+ or 4+ of one letter, Y is the only vowel, double pair, book end, vowel heavy, and cursed word (needs the game's `cursed_words.txt` in `game/`). Quest words (★) and combos containing them sort to the top.
 - **Level restrictions.** For levels that limit which words you can play: every word must use the same letter twice, or must contain a letter worth more than 1 point. Words that break a ticked rule are hidden.
 - **Dictionaries.** The game's own list (default when `game/units.json` is present), NWL2023 (default otherwise), TWL2016, Collins CSW21, OSPD5, ENABLE, Words With Friends. A **word check** shows which lists contain a word.
 - **Blocklist.** "Game rejects this" hides a word from all results, and the list persists across restarts.
