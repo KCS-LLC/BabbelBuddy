@@ -23,7 +23,7 @@ function el(tag, cls, text) {
 // ---------- persisted settings ----------
 const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends"];
 function save() {
-  const s = {tab, solveSort, findSort, startLetter, kinds,
+  const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              pos: $$(".pos-chips input[value]:checked").map(c => c.value).join(""), restrict: restrictions(), loose: $("#loose").checked,
              sawGame: DICTS.some(d => d.game),
              exclude_nouns: $("#exclude_nouns").checked};
@@ -38,7 +38,9 @@ function load() {
   $$(".pos-chips input[value]").forEach(c => c.checked = (s.pos || "").includes(c.value));
   for (const k in kinds) if (KIND_STATES.includes(s.kinds?.[k])) kinds[k] = s.kinds[k];
   if (Object.values(kinds).every(v => v === "exclude")) for (const k in kinds) kinds[k] = "allow";
+  effects = new Set((Array.isArray(s.effects) ? s.effects : []).filter(e => e in EFFECT_NAMES));
   renderKinds();
+  renderEffects();
   // switch to the game's own list the first time it's available
   if (!s.sawGame && DICTS.some(d => d.game)) $("#dict").value = "game";
   syncDictMode();
@@ -80,7 +82,7 @@ function renderKinds() {
   $$(".kpreset").forEach(b => b.classList.toggle("active",
     [...b.dataset.kinds].sort().join("") === [...allowed].sort().join("") && !preferParam()));
 }
-function kindsChanged() { renderKinds(); save(); if (clean($("#letters").value)) go(); }
+function kindsChanged() { renderKinds(); renderEffects(); save(); if (clean($("#letters").value)) go(); }
 $$(".kind").forEach(b => {
   b.dataset.label = b.textContent;
   b.onclick = () => {
@@ -96,6 +98,52 @@ $$(".kpreset").forEach(b => b.onclick = () => {
   for (const k in kinds) kinds[k] = b.dataset.kinds.includes(k) ? "allow" : "exclude";
   kindsChanged();
 });
+// Modifier effects (the stats a modifier changes or grants, from units.json): ticked ones
+// make their modifiers preferred, the same way a ★ type does.
+const EFFECT_GROUPS = [
+  ["Harvest", {multi_harvest: "Multi-harvest", harvest_amount: "Harvest amount", harvest_speed: "Harvest speed",
+               harvest_aura: "Harvest aura"}],
+  ["Attack", {damage: "Damage", attack_speed: "Attack speed", crit: "Crit", range: "Range",
+              multishot: "Multishot", pierce: "Pierce", chain: "Chain", splash: "Splash"}],
+  ["On enemies", {slow: "Slow", stun: "Stun", knockback: "Knockback", poison: "Poison",
+                  burn_aura: "Burn aura", armor_shred: "Armor shred"}],
+  ["Defense", {heal_aura: "Healing aura", armor: "Armor", toughness: "Toughness"}],
+  ["Buff nearby towers", {dmg_buff_aura: "Damage aura", firerate_buff_aura: "Fire-rate aura",
+                          armor_buff_aura: "Armor aura", slow_aura: "Slow aura"}],
+];
+const EFFECT_NAMES = Object.assign({}, ...EFFECT_GROUPS.map(g => g[1]));
+let effects = new Set();
+const effectsParam = () => isGame() ? [...effects].join(",") : "";
+// is this word preferred: a ★ type, or a modifier with a ticked effect
+const isPref = w => preferParam().includes(w.p) || (!!effectsParam() && !!w.fx?.some(e => effects.has(e)));
+const prefActive = () => !!(preferParam() || effectsParam());
+function prefLabel() {
+  const parts = [...preferParam()].map(k => POS_NAMES[k] + "s");
+  if (effectsParam()) parts.push("modifiers with " + [...effects].map(e => EFFECT_NAMES[e]).join(" or "));
+  return parts.join(" or ");
+}
+function renderEffects() {
+  const box = $("#effects");
+  if (!box.childElementCount) {
+    for (const [name, list] of EFFECT_GROUPS) {
+      const row = el("div", "fx-group");
+      row.append(el("span", "fx-name", name));
+      for (const [k, label] of Object.entries(list)) {
+        const c = el("label", "chip");
+        const inp = el("input");
+        inp.type = "checkbox";
+        inp.dataset.effect = k;
+        inp.onchange = () => { inp.checked ? effects.add(k) : effects.delete(k); kindsChanged(); };
+        c.append(inp, " " + label);
+        row.append(c);
+      }
+      box.append(row);
+    }
+  }
+  $$("[data-effect]").forEach(i => i.checked = effects.has(i.dataset.effect));
+  $("#effects-count").textContent = effects.size ? `(★ ${effects.size})` : "";
+}
+$("#effects-clear").onclick = e => { e.preventDefault(); effects.clear(); kindsChanged(); };
 function syncDictMode() {
   const g = isGame();
   $$(".kinds").forEach(e => e.classList.toggle("hidden", !g));
@@ -106,7 +154,7 @@ function filterParams() {
   return {
     min_len: Math.max(3, +$("#min_len").value || 3), max_len: +$("#max_len").value || 15,
     pos: chipsPos(), exclude_nouns: !isGame() && $("#exclude_nouns").checked, dict: $("#dict").value,
-    quest: $("#quest").value, restrict: restrictions(), prefer: preferParam(),
+    quest: $("#quest").value, restrict: restrictions(), prefer: preferParam(), effects: effectsParam(),
   };
 }
 function syncQuestSort() {
@@ -258,7 +306,7 @@ function renderSolutions() {
   if (d.pinned_restricted?.length)
     st.append(el("div", null, `Pinned, but breaks a level restriction: ${d.pinned_restricted.join(", ")}`));
   if (d.prefer && !d.pref_possible)
-    st.append(el("div", null, `No preferred ${prefNames(d.prefer)} can be made from these letters.`));
+    st.append(el("div", null, `No preferred ${prefLabel()} can be made from these letters.`));
   if (solveSort === "start" && startLetter && !d.solutions.some(s => startKey(s)[0] > 0))
     st.append(el("div", null, `No combo has a word starting with ${startLetter}.`));
   if (solveSort === "vowels" && !d.solutions.some(s => s.nv > 0))
@@ -285,8 +333,7 @@ function renderSolutions() {
   }
 }
 
-const prefNames = p => [...p].map(k => POS_NAMES[k]).join(" or ");
-function solutionRow(s, i, pinned, prefer = "") {
+function solutionRow(s, i, pinned, prefer = false) {
   const row = el("div", "sol");
   row.append(el("span", "rank", "#" + (i + 1)));
   for (const p of pinned) row.append(wordChip(p, [p], true));
@@ -295,7 +342,7 @@ function solutionRow(s, i, pinned, prefer = "") {
     const shownWord = (L && !g[0].q && g.find(x => L.includes(x.w[0]))) || g[0];
     const chip = wordChip(shownWord, g);
     if (L ? L.includes(shownWord.w[0]) : solveSort === "best" && shownWord.s === s.best) chip.classList.add("startw");
-    if (prefer && prefer.includes(shownWord.p)) chip.classList.add("prefw");
+    if (prefer && isPref(shownWord)) chip.classList.add("prefw");
     row.append(chip);
   }
   if (s.left_n) {
@@ -307,7 +354,7 @@ function solutionRow(s, i, pinned, prefer = "") {
                                 (solveSort === "best" ? ` · best word ${s.best} pts` : "") +
                                 (solveSort === "vowels" ? ` · ${s.nv} start with a vowel` : "") +
                                 (solveData.quest ? ` · ${s.nq} ★` : "") +
-                                (prefer ? ` · ${s.np} ${prefNames(prefer)}` : "")));
+                                (prefer ? ` · ${s.np} preferred` : "")));
   return row;
 }
 
@@ -406,17 +453,17 @@ function renderWords() {
     out.append(g);
     words = words.filter(w => !w.q);
   }
-  const prefer = preferParam();
-  const prefWords = prefer ? words.filter(w => prefer.includes(w.p)) : [];
+  const prefer = prefActive();
+  const prefWords = prefer ? words.filter(isPref) : [];
   if (prefer) {
     const g = el("div", "len-group pref-group");
-    g.append(el("h3", null, `★ Preferred: ${prefNames(prefer)} (${prefWords.length})`));
+    g.append(el("h3", null, `★ Preferred: ${prefLabel()} (${prefWords.length})`));
     const l = el("div", "list");
     if (prefWords.length) prefWords.forEach(w => l.append(finderChip(w)));
     else l.append(el("span", "hint", "None from these letters."));
     g.append(l);
     out.append(g);
-    words = words.filter(w => !prefer.includes(w.p));
+    words = words.filter(w => !isPref(w));
   }
   const first = findStart();
   if (first) {
@@ -565,7 +612,9 @@ $("#reset-filters").onclick = () => {
   $("#exclude_nouns").checked = false;
   $$("[data-restrict]").forEach(c => c.checked = false);
   for (const k in kinds) kinds[k] = "allow";
+  effects.clear();
   renderKinds();
+  renderEffects();
   $("#min_len").value = 3; $("#max_len").value = 15;
   $("#slack").value = "0"; $("#time_limit").value = "3"; $("#quest").value = "";
   syncQuestSort();

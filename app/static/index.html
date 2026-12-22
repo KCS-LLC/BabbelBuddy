@@ -47,6 +47,11 @@
           <button class="kind" data-kind="Q">quality mod</button>
         </div>
         <small class="hint kinds">Click a type to cycle: <b>✓ allowed</b> → <b>★ preferred</b> (combos with it come first; others still fill in) → <b>✕ excluded</b> (never suggested).</small>
+        <details class="effects kinds" id="effects-box">
+          <summary>Modifier effects <span id="effects-count"></span></summary>
+          <div id="effects"></div>
+          <small class="hint">Tick the effects you want (multi-harvest, healing aura…). Modifiers that have one get ★ and their combos come first; other words still fill in. <button id="effects-clear" class="link">clear</button></small>
+        </details>
         <div class="presets pos-chips">
           <button class="preset" data-preset="any">Any</button>
           <button class="preset" data-preset="nouns" title="Pure nouns only (a guess from grammar tags)">Nouns</button>

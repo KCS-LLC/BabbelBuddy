@@ -79,6 +79,7 @@ class Filters:
     quest: str = ""              # key of QUESTS, or "" for none
     prefer: str = ""             # pos/kind tags to rank first (combos containing one come first)
     restrict: tuple[str, ...] = ()     # keys of RESTRICTIONS; all must hold
+    effects: frozenset = frozenset()   # modifier effects to rank first, like preferred types
 
     def word_ok(self, word: str, pos: str) -> bool:
         if word in self.blocked:
@@ -105,13 +106,16 @@ def read_tsv(path: str):
 
 
 class Lexicon:
-    def __init__(self, path: str | None = None, rows=None, units: dict[str, str] | None = None):
+    def __init__(self, path: str | None = None, rows=None, units: dict[str, str] | None = None,
+                 effects: dict[str, tuple[str, ...]] | None = None):
         """From a built word-list file, or from (word, pos, definition) rows. `units` maps a
-        word to its game stats (compact JSON) when the list is the game's own data."""
+        word to its game stats (compact JSON) and `effects` a modifier to the stats it changes,
+        when the list is the game's own data."""
         self.words: list[str] = []
         self.pos: list[str] = []
         self.defs: dict[str, str] = {}
         self.units = units or {}
+        self.effects = effects or {}
         for w, p, d in (rows if rows is not None else read_tsv(path)):
             self.words.append(w)
             self.pos.append(p)
@@ -142,10 +146,14 @@ class Lexicon:
         return sum(SCORES.get(c, 0) for c in w)
 
     def preferred(self, w: str, flt: Filters) -> bool:
-        return bool(flt.prefer) and any(c in flt.prefer for c in self.pos_of.get(w, ""))
+        if flt.prefer and any(c in flt.prefer for c in self.pos_of.get(w, "")):
+            return True
+        return bool(flt.effects) and any(e in flt.effects for e in self.effects.get(w, ()))
 
     def word_info(self, w: str, quest: str = "") -> dict:
         info = {"w": w, "s": self.score(w), "p": self.pos_of.get(w, ""), "d": self.defs.get(w, "")}
+        if w in self.effects:
+            info["fx"] = self.effects[w]
         if quest:
             info["q"] = quest_ok(w, quest)
         return info
@@ -218,7 +226,7 @@ class Lexicon:
         quest_sigs = frozenset(s for s in sigs if any(quest_ok(w, quest) for w in self.allowed_words(s, flt))) \
             if quest else frozenset()
         pinned_q = sum(quest_ok(w, quest) for w in must_words) if quest else 0
-        prefer = flt.prefer
+        prefer = bool(flt.prefer or flt.effects)
         pref_sigs = frozenset(s for s in sigs if any(self.preferred(w, flt) for w in self.allowed_words(s, flt))) \
             if prefer else frozenset()
         pinned_p = sum(self.preferred(w, flt) for w in must_words)

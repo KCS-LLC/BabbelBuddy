@@ -14,22 +14,26 @@ KINDS = {"TOWER": "T", "HARVESTER": "H", "MODIFIER_ACTION": "A", "MODIFIER_QUALI
 MAX_LEN = 15
 
 
-def load(path: str, defs: dict[str, str]) -> tuple[list[tuple[str, str, str]], dict[str, str]]:
-    """(word, kind tag, definition) rows plus each word's stats as compact JSON.
+def load(path: str, defs: dict[str, str]):
+    """(word, kind tag, definition) rows, each word's stats as compact JSON, and each
+    modifier's effects (the stats it changes or grants, e.g. "multi_harvest", "heal_aura").
     Definitions are borrowed from `defs`, since the game file has none."""
     with open(path, encoding="utf-8") as f:
         units = json.load(f)["units"]
-    rows, stats = [], {}
+    rows, stats, effects = [], {}, {}
     for u in units:
         w = str(u.get("word", "")).upper()
         tag = KINDS.get(u.get("kind"))
         if not tag or not (w.isascii() and w.isalpha()) or len(w) > MAX_LEN:
             continue
         rows.append((w, tag, defs.get(w, "")))
+        fx = sorted({d["stat"] for d in u.get("deltas") or [] if isinstance(d, dict) and d.get("stat")})
+        if fx and tag in "AQ":
+            effects[w] = tuple(fx)
         u = {k: v for k, v in u.items() if k not in ("word", "scrabble")}
         stats[w] = json.dumps(u, separators=(",", ":"))
     rows.sort()
-    return rows, stats
+    return rows, stats, effects
 
 
 def load_cursed(game_dir: str) -> set[str]:

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import threading
 
 from fastapi import FastAPI, HTTPException, Query
@@ -42,9 +43,9 @@ def load_game() -> Lexicon:
         path = os.path.join(LISTS_DIR, f"words-{d}.tsv")
         if os.path.exists(path):
             defs.update((w, df) for w, _, df in read_tsv(path) if df)
-    rows, stats = game.load(GAME_FILE, defs)
+    rows, stats, effects = game.load(GAME_FILE, defs)
     DICTS[0]["count"] = sum(1 for r in rows if len(r[0]) >= MIN_LEN)
-    return Lexicon(rows=rows, units=stats)
+    return Lexicon(rows=rows, units=stats, effects=effects)
 
 
 def get_lex(dict_id: str) -> Lexicon:
@@ -97,12 +98,13 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 
 
 def make_filters(min_len: int, max_len: int, pos: str, exclude_nouns: bool, quest: str = "",
-                 restrict: str = "", prefer: str = "") -> Filters:
+                 restrict: str = "", prefer: str = "", effects: str = "") -> Filters:
     return Filters(min_len=max(MIN_LEN, min_len), max_len=min(15, max_len),
                    include_pos="".join(c for c in pos if c in POS_TAGS),
                    exclude_nouns=exclude_nouns, blocked=blocked(),
                    quest=quest if quest in QUESTS else "",
                    prefer="".join(c for c in prefer if c in POS_TAGS),
+                   effects=frozenset(e for e in effects.split(",")[:40] if re.fullmatch(r"[a-z_]{1,30}", e)),
                    restrict=tuple(r for r in RESTRICTIONS if r in restrict.split(",")))
 
 
@@ -126,11 +128,11 @@ def dicts():
 @app.get("/api/words")
 def words(letters: str, dict: str = DEFAULT_DICT, min_len: int = MIN_LEN, max_len: int = 15, pos: str = "",
           exclude_nouns: bool = False, contains: str = "", starts: str = "", ends: str = "",
-          must: str = "", quest: str = "", restrict: str = "", prefer: str = "", start: str = "",
-          limit: int = Query(3000, le=10000)):
+          must: str = "", quest: str = "", restrict: str = "", prefer: str = "", effects: str = "",
+          start: str = "", limit: int = Query(3000, le=10000)):
     lex = get_lex(dict)
     letters = letters_only(letters)[:MAX_RACK]
-    flt = make_filters(min_len, max_len, pos, exclude_nouns, quest, restrict, prefer)
+    flt = make_filters(min_len, max_len, pos, exclude_nouns, quest, restrict, prefer, effects)
     return lex.find_words(letters, flt, letters_only(contains), letters_only(starts),
                           letters_only(ends), letters_only(must), limit, letters_only(start)[:26])
 
@@ -146,6 +148,7 @@ class SolveReq(BaseModel):
     exclude_nouns: bool = False
     quest: str = ""
     prefer: str = ""         # unit types whose combos are listed first
+    effects: str = ""        # comma-separated modifier effects whose combos are listed first
     restrict: str = ""       # comma-separated level restrictions
     start: str = ""        # sort letter: rank combos by their best word starting with it
     sort: str = ""           # "best" or "vowels" (any sort if loose): search specially for it
@@ -159,7 +162,7 @@ def solve(req: SolveReq):
     lex = get_lex(req.dict)
     letters = letters_only(req.letters)[:MAX_RACK]
     flt = make_filters(req.min_len, req.max_len, req.pos, req.exclude_nouns, req.quest, req.restrict,
-                       req.prefer)
+                       req.prefer, req.effects)
     must_words = [w for w in (letters_only(x) for x in req.must_words) if w]
     res = lex.solve(letters, flt, must_words, letters_only(req.must_letters),
                     slack=req.slack, time_limit=req.time_limit, start=letters_only(req.start)[:1],
