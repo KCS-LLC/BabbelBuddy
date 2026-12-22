@@ -60,6 +60,7 @@ def quest_ok(word: str, quest: str) -> bool:
 RESTRICTIONS = {
     "twice": lambda w: len(set(w)) < len(w),             # some letter appears at least twice, anywhere
     "over1": lambda w: any(SCORES[c] > 1 for c in w),    # some letter is worth more than 1 point
+    "endcons": lambda w: w[-1] not in VOWELS,            # last letter is a consonant (Y counts as one)
 }
 
 
