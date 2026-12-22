@@ -651,6 +651,7 @@ function listMembership(r) {
     box.append(el("span", r.in.includes(d.id) ? "inlist" : "notin", d.id.toUpperCase()));
     if (i < DICTS.length - 1) box.append(" ");
   });
+  if (r.blacklisted) box.append(el("b", "bad", " · the game refuses this word (blacklist.txt)"));
   if (r.blocked) box.append(el("b", null, " · blocked"));
   return box;
 }

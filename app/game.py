@@ -38,7 +38,17 @@ def load(path: str, defs: dict[str, str]):
 
 def load_cursed(game_dir: str) -> set[str]:
     """The game's cursed words (StreamingAssets/cursed_words.txt), one per line."""
-    path = os.path.join(game_dir, "cursed_words.txt")
+    return _word_file(game_dir, "cursed_words.txt")
+
+
+def load_blacklist(game_dir: str) -> frozenset[str]:
+    """Words the game refuses even though units.json lists some of them (slurs and the
+    like): StreamingAssets/blacklist.txt, one per line."""
+    return frozenset(_word_file(game_dir, "blacklist.txt"))
+
+
+def _word_file(game_dir: str, name: str) -> set[str]:
+    path = os.path.join(game_dir, name)
     if not os.path.isfile(path):
         return set()
     with open(path, encoding="utf-8-sig") as f:

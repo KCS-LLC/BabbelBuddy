@@ -21,7 +21,7 @@ A self-hosted word finder and multi-word solver for **Towers of Babble**. Enter 
 - **Quests.** Palindrome, 3+ or 4+ of one letter, Y is the only vowel, double pair, book end, vowel heavy, and cursed word (needs the game's `cursed_words.txt` in `game/`). Quest words (★) and combos containing them sort to the top.
 - **Level restrictions.** For levels that limit which words you can play: every word must use the same letter twice, must contain a letter worth more than 1 point, must end with a consonant (Y counts as a consonant), or must end with a vowel (A, E, I, O, U). Words that break a ticked rule are hidden.
 - **Dictionaries.** The game's own list (default when `game/units.json` is present), NWL2023 (default otherwise), TWL2016, Collins CSW21, OSPD5, ENABLE, Words With Friends. A **word check** shows which lists contain a word.
-- **Blocklist.** "Game rejects this" hides a word from all results, and the list persists across restarts.
+- **Blocklist.** "Game rejects this" hides a word from all results, and the list persists across restarts. With the game's `blacklist.txt` in `game/`, words the game refuses are hidden automatically.
 - Clicking any word shows its definition, score and anagrams, plus its game type and stats (damage, range, buffs, cost) with the game's list. Words are 3 to 15 letters, as in the game.
 
 ## Run it

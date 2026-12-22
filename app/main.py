@@ -27,6 +27,7 @@ GAME_FILE = game.find(GAME_DIR)
 if GAME_FILE:
     DICTS.insert(0, {"id": "game", "label": "Towers of Babble (game data)", "count": None, "game": True})
 solver.CURSED.update(game.load_cursed(GAME_DIR))   # enables the "cursed word" quest
+GAME_BLACKLIST = game.load_blacklist(GAME_DIR)     # words the game refuses: always hidden
 DICT_IDS = [d["id"] for d in DICTS]
 DEFAULT_DICT = os.environ.get("DEFAULT_DICT") or ("game" if GAME_FILE else "nwl2023")
 if DEFAULT_DICT not in DICT_IDS:
@@ -101,7 +102,7 @@ def make_filters(min_len: int, max_len: int, pos: str, exclude_nouns: bool, ques
                  restrict: str = "", prefer: str = "", effects: str = "") -> Filters:
     return Filters(min_len=max(MIN_LEN, min_len), max_len=min(15, max_len),
                    include_pos="".join(c for c in pos if c in POS_TAGS),
-                   exclude_nouns=exclude_nouns, blocked=blocked(),
+                   exclude_nouns=exclude_nouns, blocked=blocked() | GAME_BLACKLIST,
                    quest=quest if quest in QUESTS else "",
                    prefer="".join(c for c in prefer if c in POS_TAGS),
                    effects=frozenset(e for e in effects.split(",")[:40] if re.fullmatch(r"[a-z_]{1,30}", e)),
@@ -122,7 +123,8 @@ def favicon():
 def dicts():
     if GAME_FILE:
         get_lex("game")   # fills in its word count
-    return {"dicts": DICTS, "default": DEFAULT_DICT, "cursed": len(solver.CURSED)}
+    return {"dicts": DICTS, "default": DEFAULT_DICT, "cursed": len(solver.CURSED),
+            "blacklist": len(GAME_BLACKLIST)}
 
 
 @app.get("/api/words")
@@ -187,7 +189,8 @@ def check(word: str, dict: str = DEFAULT_DICT):
     unit = get_lex("game").units.get(w) if GAME_FILE else None
     if unit:   # the game's type and stats, whichever list is selected
         info = {**info, "unit": json.loads(unit), "kind": get_lex("game").pos_of[w]}
-    return {**info, "in": [d for d in DICT_IDS if w in word_set(d)], "blocked": w in blocked()}
+    return {**info, "in": [d for d in DICT_IDS if w in word_set(d)], "blocked": w in blocked(),
+            "blacklisted": w in GAME_BLACKLIST}
 
 
 class BlockReq(BaseModel):

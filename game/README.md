@@ -14,6 +14,8 @@ C:\Program Files (x86)\Steam\steamapps\common\Towers of Babble\TowersOfBabble_Da
 
 If Steam is installed somewhere else, right-click the game in Steam and choose **Manage → Browse local files**, then open `TowersOfBabble_Data\StreamingAssets`.
 
-Optionally, copy `cursed_words.txt` from the same folder too. It adds a **Cursed word** quest, for bonuses that involve the game's cursed words.
+Also copy `blacklist.txt` from the same folder (recommended). It lists words the game refuses even though `units.json` has some of them (slurs and the like), and the helper never suggests them.
+
+Optionally, copy `cursed_words.txt` too. It adds a **Cursed word** quest, for bonuses that involve the game's cursed words.
 
 Then restart the helper: `docker compose restart`. No rebuild is needed. After a game update, copy the file again and restart.
