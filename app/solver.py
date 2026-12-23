@@ -65,8 +65,9 @@ RESTRICTIONS = {
 }
 
 
-def restrictions_ok(word: str, restrict: tuple[str, ...]) -> bool:
-    return all(RESTRICTIONS[r](word) for r in restrict)
+def restrictions_ok(word: str, restrict: tuple[str, ...], need: str = "") -> bool:
+    """All ticked level restrictions hold, and the word contains every `need` letter."""
+    return all(c in word for c in need) and all(RESTRICTIONS[r](word) for r in restrict)
 
 
 @dataclass
@@ -79,6 +80,7 @@ class Filters:
     quest: str = ""              # key of QUESTS, or "" for none
     prefer: str = ""             # pos/kind tags to rank first (combos containing one come first)
     restrict: tuple[str, ...] = ()     # keys of RESTRICTIONS; all must hold
+    need: str = ""               # level restriction: every word contains each of these letters
     effects: frozenset = frozenset()   # modifier effects to rank first, like preferred types
 
     def word_ok(self, word: str, pos: str) -> bool:
@@ -95,7 +97,7 @@ class Filters:
                 return False
         elif self.include_pos and not any(p in pos for p in self.include_pos):
             return False
-        return restrictions_ok(word, self.restrict)
+        return restrictions_ok(word, self.restrict, self.need)
 
 
 def read_tsv(path: str):

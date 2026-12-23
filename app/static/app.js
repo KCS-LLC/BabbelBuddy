@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              pos: $$(".pos-chips input[value]:checked").map(c => c.value).join(""), restrict: restrictions(), loose: $("#loose").checked,
@@ -154,7 +154,7 @@ function filterParams() {
   return {
     min_len: Math.max(3, +$("#min_len").value || 3), max_len: +$("#max_len").value || 15,
     pos: chipsPos(), exclude_nouns: !isGame() && $("#exclude_nouns").checked, dict: $("#dict").value,
-    quest: $("#quest").value, restrict: restrictions(), prefer: preferParam(), effects: effectsParam(),
+    quest: $("#quest").value, restrict: restrictions(), need: clean($("#need").value), prefer: preferParam(), effects: effectsParam(),
   };
 }
 function syncQuestSort() {
@@ -164,6 +164,12 @@ function syncQuestSort() {
 }
 $("#quest").addEventListener("change", () => { syncQuestSort(); save(); if (clean($("#letters").value)) go(); });
 $$("[data-restrict]").forEach(c => c.addEventListener("change", () => { save(); if (clean($("#letters").value)) go(); }));
+$("#need").addEventListener("input", () => {
+  const inp = $("#need");
+  inp.value = clean(inp.value).slice(0, 3);
+  save();
+  if (clean($("#letters").value)) go();
+});
 $$(".preset").forEach(b => b.onclick = () => {   // grammar-tag presets (Scrabble lists)
   const p = b.dataset.preset;
   const want = p === "nouns" ? "n" : p === "mods" ? "ar" : "";
@@ -611,6 +617,7 @@ $("#reset-filters").onclick = () => {
   $$(".pos-chips input[value]").forEach(c => c.checked = false);
   $("#exclude_nouns").checked = false;
   $$("[data-restrict]").forEach(c => c.checked = false);
+  $("#need").value = "";
   for (const k in kinds) kinds[k] = "allow";
   effects.clear();
   renderKinds();

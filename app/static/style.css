@@ -81,6 +81,8 @@ input:focus, select:focus { outline: 2px solid var(--accent2); outline-offset: -
 .kind[data-state="prefer"] { border-color: var(--accent); background: #3a3017; color: var(--accent); font-weight: 600; }
 .kind[data-state="exclude"] { border-color: var(--bad); background: #3e1f1d; color: var(--muted); text-decoration: line-through; }
 .kpreset.active { border-color: var(--accent2); }
+.need-in { width: 3rem; padding: .1rem .2rem; text-align: center; text-transform: uppercase; font-weight: 700; }
+.chip:has(.need-in:not(:placeholder-shown)) { border-color: var(--accent2); background: #1c3047; }
 .effects { margin-top: .35rem; }
 .effects summary { cursor: pointer; font-size: .85rem; color: var(--muted); }
 .effects[open] summary, #effects-count { color: var(--accent); }

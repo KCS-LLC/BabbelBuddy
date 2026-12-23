@@ -99,14 +99,15 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 
 
 def make_filters(min_len: int, max_len: int, pos: str, exclude_nouns: bool, quest: str = "",
-                 restrict: str = "", prefer: str = "", effects: str = "") -> Filters:
+                 restrict: str = "", prefer: str = "", effects: str = "", need: str = "") -> Filters:
     return Filters(min_len=max(MIN_LEN, min_len), max_len=min(15, max_len),
                    include_pos="".join(c for c in pos if c in POS_TAGS),
                    exclude_nouns=exclude_nouns, blocked=blocked() | GAME_BLACKLIST,
                    quest=quest if quest in QUESTS else "",
                    prefer="".join(c for c in prefer if c in POS_TAGS),
                    effects=frozenset(e for e in effects.split(",")[:40] if re.fullmatch(r"[a-z_]{1,30}", e)),
-                   restrict=tuple(r for r in RESTRICTIONS if r in restrict.split(",")))
+                   restrict=tuple(r for r in RESTRICTIONS if r in restrict.split(",")),
+                   need="".join(sorted(set(letters_only(need))))[:5])
 
 
 @app.get("/")
@@ -131,10 +132,10 @@ def dicts():
 def words(letters: str, dict: str = DEFAULT_DICT, min_len: int = MIN_LEN, max_len: int = 15, pos: str = "",
           exclude_nouns: bool = False, contains: str = "", starts: str = "", ends: str = "",
           must: str = "", quest: str = "", restrict: str = "", prefer: str = "", effects: str = "",
-          start: str = "", limit: int = Query(3000, le=10000)):
+          need: str = "", start: str = "", limit: int = Query(3000, le=10000)):
     lex = get_lex(dict)
     letters = letters_only(letters)[:MAX_RACK]
-    flt = make_filters(min_len, max_len, pos, exclude_nouns, quest, restrict, prefer, effects)
+    flt = make_filters(min_len, max_len, pos, exclude_nouns, quest, restrict, prefer, effects, need)
     return lex.find_words(letters, flt, letters_only(contains), letters_only(starts),
                           letters_only(ends), letters_only(must), limit, letters_only(start)[:26])
 
@@ -152,6 +153,7 @@ class SolveReq(BaseModel):
     prefer: str = ""         # unit types whose combos are listed first
     effects: str = ""        # comma-separated modifier effects whose combos are listed first
     restrict: str = ""       # comma-separated level restrictions
+    need: str = ""           # level restriction: letters every word must contain
     start: str = ""        # sort letter: rank combos by their best word starting with it
     sort: str = ""           # "best" or "vowels" (any sort if loose): search specially for it
     loose: bool = False      # rank by the sort first, leftovers second
@@ -164,13 +166,13 @@ def solve(req: SolveReq):
     lex = get_lex(req.dict)
     letters = letters_only(req.letters)[:MAX_RACK]
     flt = make_filters(req.min_len, req.max_len, req.pos, req.exclude_nouns, req.quest, req.restrict,
-                       req.prefer, req.effects)
+                       req.prefer, req.effects, req.need)
     must_words = [w for w in (letters_only(x) for x in req.must_words) if w]
     res = lex.solve(letters, flt, must_words, letters_only(req.must_letters),
                     slack=req.slack, time_limit=req.time_limit, start=letters_only(req.start)[:1],
                     sort=req.sort, loose=req.loose)
     # pinned words are always kept, so flag any that break a level restriction
-    res["pinned_restricted"] = [w for w in must_words if not restrictions_ok(w, flt.restrict)]
+    res["pinned_restricted"] = [w for w in must_words if not restrictions_ok(w, flt.restrict, flt.need)]
     return res
 
 
