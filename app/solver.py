@@ -34,6 +34,8 @@ QUESTS = {"pal": "Palindrome", "rep3": "3+ of one letter", "rep4": "4+ of one le
           "vheavy": "Vowel heavy", "cursed": "Cursed word"}
 # the game's cursed words (game/cursed_words.txt), filled in by main.py when present
 CURSED: set[str] = set()
+# the game's harvesters: word -> what it gathers and its specials (see game.harvester_tags)
+HARVESTERS: dict[str, frozenset] = {}
 MIN_LEN = 3   # the game rejects words shorter than this
 
 
@@ -81,6 +83,7 @@ class Filters:
     prefer: str = ""             # pos/kind tags to rank first (combos containing one come first)
     restrict: tuple[str, ...] = ()     # keys of RESTRICTIONS; all must hold
     need: str = ""               # level restriction: every word contains each of these letters
+    harv: frozenset = frozenset()      # harvesters must have all these tags; other kinds unaffected
     effects: frozenset = frozenset()   # modifier effects to rank first, like preferred types
 
     def word_ok(self, word: str, pos: str) -> bool:
@@ -96,6 +99,8 @@ class Filters:
             if pos != "n":
                 return False
         elif self.include_pos and not any(p in pos for p in self.include_pos):
+            return False
+        if self.harv and pos == "H" and not self.harv <= HARVESTERS.get(word, frozenset()):
             return False
         return restrictions_ok(word, self.restrict, self.need)
 

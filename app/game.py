@@ -20,7 +20,7 @@ def load(path: str, defs: dict[str, str]):
     Definitions are borrowed from `defs`, since the game file has none."""
     with open(path, encoding="utf-8") as f:
         units = json.load(f)["units"]
-    rows, stats, effects = [], {}, {}
+    rows, stats, effects, harv = [], {}, {}, {}
     for u in units:
         w = str(u.get("word", "")).upper()
         tag = KINDS.get(u.get("kind"))
@@ -30,10 +30,23 @@ def load(path: str, defs: dict[str, str]):
         fx = sorted({d["stat"] for d in u.get("deltas") or [] if isinstance(d, dict) and d.get("stat")})
         if fx and tag in "AQ":
             effects[w] = tuple(fx)
+        if tag == "H":
+            harv[w] = harvester_tags(u)
         u = {k: v for k, v in u.items() if k not in ("word", "scrabble")}
         stats[w] = json.dumps(u, separators=(",", ":"))
     rows.sort()
-    return rows, stats, effects
+    return rows, stats, effects, harv
+
+
+def harvester_tags(u: dict) -> frozenset[str]:
+    """What a harvester gathers and its specials: "wood", "ore", "crystal", "multi" (two or
+    more resources), "multi_harvest" and "harvest_aura"."""
+    res = {str(r) for r in u.get("harvestResources") or []}
+    tags = set(res)
+    if len(res) >= 2:
+        tags.add("multi")
+    tags.update(s["name"] for s in u.get("specials") or [] if isinstance(s, dict) and s.get("name"))
+    return frozenset(tags)
 
 
 def load_cursed(game_dir: str) -> set[str]:

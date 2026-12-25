@@ -24,6 +24,7 @@ function el(tag, cls, text) {
 const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
+             harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
              pos: $$(".pos-chips input[value]:checked").map(c => c.value).join(""), restrict: restrictions(), loose: $("#loose").checked,
              sawGame: DICTS.some(d => d.game),
              exclude_nouns: $("#exclude_nouns").checked};
@@ -39,6 +40,7 @@ function load() {
   for (const k in kinds) if (KIND_STATES.includes(s.kinds?.[k])) kinds[k] = s.kinds[k];
   if (Object.values(kinds).every(v => v === "exclude")) for (const k in kinds) kinds[k] = "allow";
   effects = new Set((Array.isArray(s.effects) ? s.effects : []).filter(e => e in EFFECT_NAMES));
+  $$("[data-harv]").forEach(c => c.checked = Array.isArray(s.harv) && s.harv.includes(c.dataset.harv));
   renderKinds();
   renderEffects();
   // switch to the game's own list the first time it's available
@@ -78,6 +80,7 @@ function renderKinds() {
     b.title = st === "allow" ? "Allowed. Click to prefer" : st === "prefer"
       ? "Preferred: combos with it come first. Click to exclude" : "Excluded: never suggested. Click to allow";
   });
+  $("#harv-chips").classList.toggle("off", kinds.H === "exclude");   // no harvesters at all
   const allowed = chipsPos() || "TAQH";
   $$(".kpreset").forEach(b => b.classList.toggle("active",
     [...b.dataset.kinds].sort().join("") === [...allowed].sort().join("") && !preferParam()));
@@ -149,12 +152,14 @@ function syncDictMode() {
   $$(".kinds").forEach(e => e.classList.toggle("hidden", !g));
   $$(".pos-chips").forEach(e => e.classList.toggle("hidden", g));
 }
+const harvParam = () => isGame() && kinds.H !== "exclude" ? $$("[data-harv]:checked").map(c => c.dataset.harv).join(",") : "";
+$$("[data-harv]").forEach(c => c.addEventListener("change", kindsChanged));
 function restrictions() { return $$("[data-restrict]:checked").map(c => c.dataset.restrict).join(","); }
 function filterParams() {
   return {
     min_len: Math.max(3, +$("#min_len").value || 3), max_len: +$("#max_len").value || 15,
     pos: chipsPos(), exclude_nouns: !isGame() && $("#exclude_nouns").checked, dict: $("#dict").value,
-    quest: $("#quest").value, restrict: restrictions(), need: clean($("#need").value), prefer: preferParam(), effects: effectsParam(),
+    quest: $("#quest").value, restrict: restrictions(), need: clean($("#need").value), harv: harvParam(), prefer: preferParam(), effects: effectsParam(),
   };
 }
 function syncQuestSort() {
@@ -618,6 +623,7 @@ $("#reset-filters").onclick = () => {
   $("#exclude_nouns").checked = false;
   $$("[data-restrict]").forEach(c => c.checked = false);
   $("#need").value = "";
+  $$("[data-harv]").forEach(c => c.checked = false);
   for (const k in kinds) kinds[k] = "allow";
   effects.clear();
   renderKinds();

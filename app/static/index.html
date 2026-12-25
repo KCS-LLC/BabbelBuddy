@@ -47,6 +47,16 @@
           <button class="kind" data-kind="Q">quality mod</button>
         </div>
         <small class="hint kinds">Click a type to cycle: <b>✓ allowed</b> → <b>★ preferred</b> (combos with it come first; others still fill in) → <b>✕ excluded</b> (never suggested).</small>
+        <div class="chips kinds harv-chips" id="harv-chips">
+          <span class="fx-name">Harvester kind:</span>
+          <label class="chip"><input type="checkbox" data-harv="wood"> wood</label>
+          <label class="chip"><input type="checkbox" data-harv="ore"> ore</label>
+          <label class="chip"><input type="checkbox" data-harv="crystal"> crystal</label>
+          <label class="chip" title="Gathers two or more kinds of resource"><input type="checkbox" data-harv="multi"> 2+ resources</label>
+          <label class="chip" title="Has the multi-harvest special"><input type="checkbox" data-harv="multi_harvest"> multi-harvest</label>
+          <label class="chip" title="Has the harvest aura special"><input type="checkbox" data-harv="harvest_aura"> harvest aura</label>
+        </div>
+        <small class="hint kinds" id="harv-hint">Only harvesters with <b>every</b> ticked item are suggested (e.g. ore + crystal = gathers both). Towers and modifiers are unaffected; set harvester to ★ to get them first.</small>
         <details class="effects kinds" id="effects-box">
           <summary>Modifier effects <span id="effects-count"></span></summary>
           <div id="effects"></div>
