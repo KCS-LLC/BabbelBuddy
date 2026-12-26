@@ -117,7 +117,7 @@ def make_filters(min_len: int, max_len: int, pos: str, exclude_nouns: bool, ques
                    t_noinit="".join(sorted(set(letters_only(tinit)))), t_nolen=lens(tlen), m_nolen=lens(mlen),
                    include_pos="".join(c for c in pos if c in POS_TAGS),
                    exclude_nouns=exclude_nouns, blocked=blocked() | GAME_BLACKLIST,
-                   quest=quest if quest in QUESTS else "",
+                   quest=quest if quest in QUESTS or re.fullmatch(r"word:[A-Z]{3,15}", quest) else "",
                    prefer="".join(c for c in prefer if c in POS_TAGS),
                    effects=frozenset(e for e in effects.split(",")[:40] if re.fullmatch(r"[a-z_]{1,30}", e)),
                    restrict=tuple(dict.fromkeys(r for r in restrict.split(",")[:20] if restriction_key_ok(r))),
@@ -249,7 +249,15 @@ class Building(BaseModel):
     modifiers: list[str] = Field([], max_length=6)
 
 
+class Mystery(BaseModel):
+    definition: str = Field("", max_length=600)
+    answer: str = Field("", max_length=20)     # the puzzle's solution: the page hides it unless asked
+    length: int = Field(0, ge=0, le=15)
+    major: bool = False
+
+
 class BoardUpload(BaseModel):
+    mystery: list[Mystery] = Field([], max_length=10)   # open mystery-word quests
     rack: str = Field("", max_length=200)
     level: str = Field("", max_length=100)
     quest: str = Field("", max_length=400)

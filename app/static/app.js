@@ -21,12 +21,12 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-slots", "tinit", "tlen", "mlen"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-slots", "tinit", "tlen", "mlen", "mystery-guess"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
              pos: $$(".pos-chips input[value]:checked").map(c => c.value).join(""), restrict: restrictions(), loose: $("#loose").checked,
-             sawGame: DICTS.some(d => d.game),
+             sawGame: DICTS.some(d => d.game), mystery, mysteryAuto: $("#mystery-auto").checked,
              exclude_nouns: $("#exclude_nouns").checked};
   FIELDS.forEach(f => { if ($("#" + f)) s[f] = $("#" + f).value; });   // (game-only fields may be absent)
   localStorage.setItem("babble", JSON.stringify(s));
@@ -62,6 +62,9 @@ function load() {
   $$(".start-letter").forEach(i => i.value = startLetter);
   setTab(s.tab || "solve");
   markSorts();
+  mystery = s.mystery && typeof s.mystery === "object" ? s.mystery : null;
+  $("#mystery-auto").checked = !!s.mysteryAuto;
+  renderMystery();
   syncQuestSort();
   renderRack();
 }
@@ -178,11 +181,53 @@ function filterParams() {
   return {
     min_len: Math.max(3, +$("#min_len").value || 3), max_len: +$("#max_len").value || 15,
     pos: chipsPos(), exclude_nouns: !isGame() && $("#exclude_nouns").checked, dict: $("#dict").value,
-    quest: $("#quest").value, restrict: restrictions(), need: clean($("#need").value), harv: harvParam(), prefer: preferParam(), effects: effectsParam(), ...builtParams(),
+    quest: activeQuest(), restrict: restrictions(), need: clean($("#need").value), harv: harvParam(), prefer: preferParam(), effects: effectsParam(), ...builtParams(),
   };
 }
+// ---------- mystery-word quests ----------
+// {definition, length, answer} from Magic Wand; the answer stays hidden unless auto-solve is on
+let mystery = null;
+function mysteryWord() {
+  if (!isGame()) return "";
+  if ($("#mystery-auto").checked && mystery?.answer) return clean(mystery.answer);
+  const g = clean($("#mystery-guess").value);
+  return g.length >= 3 ? g : "";
+}
+// the quest sent to the server: a mystery word overrides the dropdown
+const activeQuest = () => mysteryWord() ? "word:" + mysteryWord() : $("#quest").value;
+const questLabel = () => mysteryWord() ? `Mystery word ${mysteryWord()}`
+  : $("#quest").selectedOptions[0]?.textContent.replace(/\s*\(.*\)$/, "") || "quest";
+function renderMystery() {
+  const def = $("#mystery-def");
+  def.replaceChildren();
+  if (mystery?.definition) def.append(el("b", null, "Mystery: "), `"${mystery.definition}"`, mystery.length ? ` (${mystery.length} letters)` : "");
+  $("#mystery-auto-chip").classList.toggle("hidden", !mystery?.answer);
+  if (!mystery?.answer) $("#mystery-auto").checked = false;
+  const auto = $("#mystery-auto").checked;
+  $("#mystery-guess").disabled = auto;
+  if (auto) def.append(el("span", "ok", `  Auto-solved: ${clean(mystery.answer)}`));
+}
+function mysteryChanged() { renderMystery(); syncQuestSort(); save(); if (clean($("#letters").value)) go(); }
+$("#mystery-guess").addEventListener("input", e => { e.target.value = clean(e.target.value); mysteryChanged(); });
+$("#mystery-auto").addEventListener("change", mysteryChanged);
+$("#mystery-cands").onclick = async e => {
+  e.preventDefault();
+  const letters = clean($("#letters").value), n = mystery?.length || clean($("#mystery-guess").value).length;
+  const list = $("#mystery-list");
+  if (!letters || !n) { list.replaceChildren(el("span", "hint", "Needs your letters and a mystery length.")); return; }
+  const q = new URLSearchParams({letters, dict: $("#dict").value, min_len: n, max_len: n, limit: 300});
+  const d = await (await fetch("/api/words?" + q)).json();
+  list.replaceChildren();
+  if (!d.words?.length) { list.append(el("span", "hint", `No ${n}-letter word from your letters.`)); return; }
+  d.words.forEach(w => {
+    const b = el("button", "word", w.w);
+    b.title = w.d || "";
+    b.onclick = () => { $("#mystery-auto").checked = false; $("#mystery-guess").value = w.w; mysteryChanged(); };
+    list.append(b);
+  });
+};
 function syncQuestSort() {
-  const on = !!$("#quest").value;
+  const on = !!activeQuest();
   $("#sort-quest").classList.toggle("hidden", !on);
   if (!on && solveSort === "quest") { solveSort = "fewest"; markSorts(); }
 }
@@ -316,7 +361,7 @@ function renderSolutions() {
                  el("span", optimal ? "ok" : null, optimal ? "(optimal) " : "(best found, search not exhaustive) "));
   st.append(`· ${d.found.toLocaleString()} combos found in ${d.elapsed}s` + (d.truncated && !optimal ? " · try a longer search time" : ""));
   if (d.quest) {
-    const q = $("#quest").selectedOptions[0]?.textContent.replace(/\s*\(.*\)$/, "") || "quest";
+    const q = questLabel();
     const line = el("div");
     if (!d.quest_possible) line.append(el("span", null, `★ No "${q}" word can be made from these letters.`));
     else if (d.quest_best_left == null) line.append(el("span", null, `★ No "${q}" combo found in time. Try a longer search time.`));
@@ -465,7 +510,7 @@ function renderWords() {
   if (!d) return;
   if (d.error || d.detail) { st.textContent = d.error || JSON.stringify(d.detail); return; }
   st.textContent = `${d.total.toLocaleString()} words` + (d.total > d.words.length ? ` (showing ${d.words.length})` : "") +
-    ($("#quest").value ? ` · ${d.quest_total} ★ quest` : "");
+    (activeQuest() ? ` · ${d.quest_total} ★ quest` : "");
   let words = [...d.words];
   const questWords = words.filter(w => w.q);
   if (questWords.length) {
@@ -646,6 +691,8 @@ $("#reset-filters").onclick = () => {
   renderEffects();
   $("#min_len").value = 3; $("#max_len").value = 15;
   $("#slack").value = "0"; $("#time_limit").value = "3"; $("#quest").value = "";
+  $("#mystery-guess").value = ""; $("#mystery-auto").checked = false; mystery = null;
+  $("#mystery-list").replaceChildren(); renderMystery();
   syncQuestSort();
   ["must_letters", "must_words", "starts", "contains", "ends"].forEach(f => $("#" + f).value = "");
   save();
@@ -921,6 +968,12 @@ async function boardLoad() {
   writeBoard([...(d.towers || []), ...(d.harvesters || [])].map(b => ({word: clean(b.word), modifiers: (b.modifiers || []).map(clean).filter(Boolean)})));
   if (d.rack) { $("#letters").value = clean(d.rack); renderRack(); save(); }
   const rules = applyLevelRules(d.restrictions || [], d);
+  // an open mystery-word quest (the major one if several); a new definition clears the old guess
+  const myst = (d.mystery || []).find(m => m.major) || (d.mystery || [])[0] || null;
+  if (myst?.definition !== mystery?.definition) { $("#mystery-guess").value = ""; $("#mystery-list").replaceChildren(); }
+  if (!myst) $("#mystery-auto").checked = false;
+  mystery = myst ? {definition: myst.definition || "", length: +myst.length || 0, answer: myst.answer || ""} : null;
+  renderMystery(); syncQuestSort(); save();
   await boardCheck();
   const out = $("#board-out");
   const notes = [];

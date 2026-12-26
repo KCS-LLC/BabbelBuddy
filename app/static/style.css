@@ -147,6 +147,11 @@ button.link { background: none; border: none; padding: 0 0 0 .5rem; color: var(-
 .need-in.wide { width: 4.5rem; }
 .chip:has(.need-in.wide:not(:placeholder-shown)), .chip:has(#sumpts:not(:placeholder-shown)) { border-color: var(--accent2); background: #1c3047; }
 .built-rules { margin-top: .35rem; }
+.mystery { margin-top: .35rem; }
+.mystery .ok { color: var(--accent); font-weight: 700; }
+.need-in.guess { width: 7rem; }
+.chip:has(.need-in.guess:not(:placeholder-shown)) { border-color: var(--accent); background: #3a3017; }
+#mystery-list { margin-top: .3rem; max-height: 9rem; overflow-y: auto; }
 .board-sum .ok, .bmet .met { color: var(--accent); }
 .bcard { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; margin: .4rem 0; background: var(--panel2); }
 .bhead { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }

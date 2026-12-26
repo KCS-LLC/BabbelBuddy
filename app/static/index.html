@@ -95,7 +95,16 @@
           <option value="kind3" id="quest-kind3" hidden>3 of a kind: the same tower or harvester 3 times</option>
           <option value="cursed" id="quest-cursed" hidden>Cursed word (the game's cursed list)</option>
         </select>
-        <small class="hint">★ quest words and combos containing them are listed first; everything else still shows below.</small>
+        <div class="mystery kinds" id="mystery-box">
+          <div class="hint" id="mystery-def"></div>
+          <div class="chips">
+            <label class="chip" title="Your guess for a mystery-word quest. While set, it is the quest: combos using it come first.">mystery word <input id="mystery-guess" class="need-in guess" maxlength="15" placeholder="guess" autocomplete="off"></label>
+            <label class="chip hidden" id="mystery-auto-chip" title="Use the answer Magic Wand read from the game"><input type="checkbox" id="mystery-auto"> auto-solve</label>
+            <button id="mystery-cands" class="link" title="Words of the mystery's length your rack can spell">rack words of that length</button>
+          </div>
+          <div id="mystery-list" class="chips"></div>
+        </div>
+        <small class="hint">★ quest words and combos containing them are listed first; everything else still shows below. A mystery word, while set, replaces the quest above.</small>
       </div>
       <div class="field">
         <span class="lbl">Level restrictions</span>
