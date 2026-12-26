@@ -217,7 +217,9 @@ class Lexicon:
     def solve(self, letters: str, flt: Filters, must_words: list[str], must_letters: str,
               slack: int = 0, time_limit: float = 3.0, per_sort: int = 250, start: str = "",
               sort: str = "", loose: bool = False) -> dict:
-        """`start` (a letter) and `sort` ("best" or "vowels") add searches aimed at that sort.
+        """`start` (one or more letters) and `sort` ("best" or "vowels") add searches aimed at that
+        sort. With several start letters, combos with a word for each letter (a different word
+        per letter) rank first, then by those words' points.
         `loose` ranks by the sort first and leftovers second, and aims searches at any sort."""
         rack = counts_of(letters)
         pinned = counts_of("".join(must_words))
@@ -272,9 +274,39 @@ class Lexicon:
         # rest, so combos built around those words are always in the results.
         pin_searches = []
         cands = []
+        start = "".join(dict.fromkeys(start))[:6]
+
+        def starter(w: str) -> bool:   # counts toward the start letters: preferred words only, if any type is ★
+            return w[0] in start and (not prefer or self.preferred(w, flt))
+
+        starts_of: dict[int, frozenset] = {}   # sig -> start letters its counting anagrams begin with
+
+        def sig_starts(sig: int) -> frozenset:
+            if sig not in starts_of:
+                starts_of[sig] = frozenset(w[0] for w in self.allowed_words(sig, flt) if starter(w))
+            return starts_of[sig]
+
+        prefixes = []
         if start:
-            cands = [s for s in sigs.tolist() if any(w.startswith(start) for w in self.allowed_words(s, flt))]
-            cands.sort(key=lambda s: (-self.sig_len[s], -self.sig_score[s]))
+            # pin the highest-scoring sets of one word per start letter (all letters first)
+            k = 12 if len(start) == 1 else 8 if len(start) <= 3 else 4 if len(start) <= 5 else 3
+            per = {c: sorted((s for s in sigs.tolist() if c in sig_starts(s)),
+                             key=lambda s: -self.sig_score[s])[:k] for c in start}
+            sets: dict[tuple, int] = {}
+
+            def build(i: int, chosen: list[int], left: np.ndarray):
+                if i == len(start):
+                    if chosen:
+                        key = tuple(sorted(chosen))
+                        sets[key] = sum(int(self.sig_score[s]) for s in chosen)
+                    return
+                for s in per[start[i]]:
+                    if s not in chosen and (self.sig_counts[s] <= left).all():
+                        build(i + 1, chosen + [s], left - self.sig_counts[s])
+                build(i + 1, chosen, left)
+
+            build(0, [], rack)
+            prefixes = sorted(sets, key=lambda p: (-len(p), -sets[p]))[:12]
         elif sort == "best":
             cands = sorted(sigs.tolist(), key=lambda s: (-self.sig_score[s], -self.sig_len[s]))
         elif sort == "longest" and loose:
@@ -285,6 +317,12 @@ class Lexicon:
             q = quest_sigs if (quest and not pinned_q and quest_sigs and s not in quest_sigs) else None
             pin_searches.append(_Search(self, rack2, np.minimum(allowed_left, rack2), sigs[fit], slack,
                                         quest=q, prefix=(int(s),)))
+        for p in prefixes:
+            rack2 = rack - self.sig_counts[list(p)].sum(axis=0)
+            fit = (self.sig_counts[sigs] <= rack2).all(axis=1)
+            q = quest_sigs if (quest and not pinned_q and quest_sigs and not set(p) & quest_sigs) else None
+            pin_searches.append(_Search(self, rack2, np.minimum(allowed_left, rack2), sigs[fit], slack,
+                                        quest=q, prefix=tuple(int(s) for s in p)))
         if target:
             # combos made only of target words (for "most", only of the shortest words), then
             # target-first in general. Shuffled restarts, since one long pass only varies the
@@ -362,22 +400,31 @@ class Lexicon:
                 by_sort = keyfns[sort]
                 keyfns["quest_" + sort] = lambda s: (s["nq"] == 0, *by_sort(s))
         if start:
-            # longest (then highest-scoring) word that starts with the letter, any anagram counts
-            starts_cache: dict[int, bool] = {}
+            # how many start letters get their own word (any anagram counts), then those words' points
+            pinned_words = [(frozenset(w[0]) if starter(w) else frozenset(), self.score(w)) for w in must_words]
 
-            def sig_starts(sig: int) -> bool:
-                if sig not in starts_cache:
-                    starts_cache[sig] = any(w.startswith(start) for w in self.allowed_words(sig, flt))
-                return starts_cache[sig]
+            def coverage(words: list[tuple[frozenset, int]]) -> tuple[int, int]:
+                best = (0, 0)
+
+                def rec(i: int, used: int, n: int, pts: int):   # letter i gets an unused word, or none
+                    nonlocal best
+                    if i == len(start):
+                        best = max(best, (n, pts))
+                        return
+                    for j, (ls, sc) in enumerate(words):
+                        if not used >> j & 1 and start[i] in ls:
+                            rec(i + 1, used | 1 << j, n + 1, pts + sc)
+                    rec(i + 1, used, n, pts)
+
+                rec(0, 0, 0, 0)
+                return best
 
             for s in sols:
-                best = max(((int(self.sig_len[g]), int(self.sig_score[g])) for g in s["key"] if sig_starts(g)),
-                           default=(0, 0))
-                s["start_key"] = best
-            keyfns["start"] = lambda s: (-s["start_key"][0], -s["start_key"][1], s["left_n"], s["n"])
+                words = pinned_words + [(sig_starts(g), int(self.sig_score[g])) for g in s["key"]]
+                s["sc"], s["sp"] = coverage([w for w in words if w[0]])
+            keyfns["start"] = lambda s: (-s["sc"], -s["sp"], s["left_n"], s["n"])
             if quest:
-                keyfns["quest_start"] = lambda s: (s["nq"] == 0, -s["start_key"][0], -s["start_key"][1],
-                                                   s["left_n"], s["n"])
+                keyfns["quest_start"] = lambda s: (s["nq"] == 0, -s["sc"], -s["sp"], s["left_n"], s["n"])
         if prefer:   # quest combos first, then (after leftovers, unless loose) most preferred-type words
             for name, fn in list(keyfns.items()):
                 keyfns["pref_" + name] = lambda s, fn=fn: (bool(quest) and s["nq"] == 0,
@@ -391,7 +438,7 @@ class Lexicon:
         def word_order(w: str):   # quest, preferred-type, start-letter words, then nouns/units
             return (not quest_ok(w, quest) if quest else 0,
                     not self.preferred(w, flt),
-                    not w.startswith(start) if start else 0,
+                    not starter(w) if start else 0,
                     not any(c in "nTH" for c in self.pos_of.get(w, "")) if not flt.exclude_nouns else 0)
 
         out = []
@@ -402,7 +449,8 @@ class Lexicon:
                 groups.append([self.word_info(w, quest) for w in ws])
             out.append({"groups": groups, "left": s["left"], "left_n": s["left_n"], "n": s["n"],
                         "score": s["score"], "longest": s["longest"], "nq": s["nq"],
-                        "nv": s["nv"], "best": s["best"], "np": s["np"]})
+                        "nv": s["nv"], "best": s["best"], "np": s["np"],
+                        "sc": s.get("sc", 0), "sp": s.get("sp", 0)})
         return {
             "solutions": out,
             "pinned": pinned_info,

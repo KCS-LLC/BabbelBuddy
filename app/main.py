@@ -174,7 +174,7 @@ def solve(req: SolveReq):
                        req.prefer, req.effects, req.need, req.harv)
     must_words = [w for w in (letters_only(x) for x in req.must_words) if w]
     res = lex.solve(letters, flt, must_words, letters_only(req.must_letters),
-                    slack=req.slack, time_limit=req.time_limit, start=letters_only(req.start)[:1],
+                    slack=req.slack, time_limit=req.time_limit, start=letters_only(req.start)[:6],
                     sort=req.sort, loose=req.loose)
     # pinned words are always kept, so flag any that break a level restriction
     res["pinned_restricted"] = [w for w in must_words if not restrictions_ok(w, flt.restrict, flt.need)]

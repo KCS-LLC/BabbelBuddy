@@ -55,7 +55,7 @@ function load() {
   if (s.solveSort) solveSort = s.solveSort === "score" ? "best" : s.solveSort;   // "Top score" became "Best word"
   $("#loose").checked = !!s.loose;
   if (s.findSort) findSort = s.findSort;
-  startLetter = clean(s.startLetter).slice(0, 1);
+  startLetter = startLetters(s.startLetter);
   $$(".start-letter").forEach(i => i.value = startLetter);
   setTab(s.tab || "solve");
   markSorts();
@@ -279,25 +279,16 @@ const SORTERS = {
   vowels: ranked((a, b) => b.nv - a.nv, (a, b) => byScore(a, b) || byN(a, b)),
   longest: ranked((a, b) => b.longest - a.longest, byN),
   quest: ranked((a, b) => (b.nq || 0) - (a.nq || 0), byN),
-  // the start letter always outranks leftovers
+  // start letters always outrank leftovers: most letters with their own word (sc, from the
+  // server), then the points of those words (sp)
   start: (a, b) => {
     if (!startLetter) return SORTERS.fewest(a, b);
-    const ka = startKey(a), kb = startKey(b);
-    return kb[0] - ka[0] || kb[1] - ka[1] || a.left_n - b.left_n || a.n - b.n;
+    return (b.sc || 0) - (a.sc || 0) || (b.sp || 0) - (a.sp || 0) || a.left_n - b.left_n || a.n - b.n;
   },
 };
-// [length, score] of the combo's best word starting with startLetter (any anagram counts)
-function startKey(s) {
-  if (s._skL !== startLetter) {
-    s._skL = startLetter;
-    s._sk = [0, 0];
-    for (const g of s.groups) {
-      const w = g.find(x => x.w.startsWith(startLetter));
-      if (w && (w.w.length > s._sk[0] || (w.w.length === s._sk[0] && w.s > s._sk[1]))) s._sk = [w.w.length, w.s];
-    }
-  }
-  return s._sk;
-}
+// start letters typed in a "Starts with" box: distinct, at most 6
+const startLetters = v => [...new Set(clean(v))].slice(0, 6).join("");
+const startList = () => [...startLetter].join(", ");
 
 function renderSolutions() {
   const st = $("#solve-status"), list = $("#solutions");
@@ -327,8 +318,8 @@ function renderSolutions() {
     st.append(el("div", null, `Pinned, but breaks a level restriction: ${d.pinned_restricted.join(", ")}`));
   if (d.prefer && !d.pref_possible)
     st.append(el("div", null, `No preferred ${prefLabel()} can be made from these letters.`));
-  if (solveSort === "start" && startLetter && !d.solutions.some(s => startKey(s)[0] > 0))
-    st.append(el("div", null, `No combo has a word starting with ${startLetter}.`));
+  if (solveSort === "start" && startLetter && !d.solutions.some(s => s.sc > 0))
+    st.append(el("div", null, `No combo has a word starting with ${startLetter.length > 1 ? "any of " : ""}${startList()}.`));
   if (solveSort === "vowels" && !d.solutions.some(s => s.nv > 0))
     st.append(el("div", null, "No combo has a word starting with a vowel."));
 
@@ -339,7 +330,8 @@ function renderSolutions() {
   // quest combos first; with preferred unit types, the most preferred words next (after
   // fewest leftovers, unless leftovers are allowed), then the chosen sort
   const noQ = s => d.quest && !s.nq ? 1 : 0;
-  const byPref = (a, b) => !d.prefer ? 0 : (d.loose ? 0 : a.left_n - b.left_n) || b.np - a.np;
+  // (the start sort already counts only preferred words, and must outrank everything else)
+  const byPref = (a, b) => !d.prefer || solveSort === "start" ? 0 : (d.loose ? 0 : a.left_n - b.left_n) || b.np - a.np;
   sols.sort((a, b) => noQ(a) - noQ(b) || byPref(a, b) || base(a, b));
   sols.slice(0, shown).forEach((s, i, arr) => {
     if (noQ(s) && (i === 0 || !noQ(arr[i - 1])))
@@ -373,6 +365,8 @@ function solutionRow(s, i, pinned, prefer = false) {
   row.append(el("span", "meta", `${s.n + pinned.length} words · ${s.score} pts · longest ${s.longest}` +
                                 (solveSort === "best" ? ` · best word ${s.best} pts` : "") +
                                 (solveSort === "vowels" ? ` · ${s.nv} start with a vowel` : "") +
+                                (solveSort === "start" && startLetter.length > 1
+                                  ? ` · ${s.sc || 0}/${startLetter.length} start letters, ${s.sp || 0} pts` : "") +
                                 (solveData.quest ? ` · ${s.nq} ★` : "") +
                                 (prefer ? ` · ${s.np} preferred` : "")));
   return row;
@@ -424,7 +418,7 @@ function afterSortChange(src) {
   }
 }
 $$(".start-letter").forEach(inp => inp.addEventListener("input", () => {
-  startLetter = clean(inp.value).slice(-1);
+  startLetter = startLetters(inp.value);
   $$(".start-letter").forEach(i => i.value = startLetter);
   const inSolve = !!inp.closest("#solve-out");
   if (inSolve) solveSort = startLetter ? "start" : (solveSort === "start" ? "fewest" : solveSort);
@@ -487,7 +481,7 @@ function renderWords() {
   }
   const first = findStart();
   if (first) {
-    const what = findSort === "vowels" ? "a vowel" : startLetter;
+    const what = findSort === "vowels" ? "a vowel" : startList();
     const sw = words.filter(w => first.includes(w.w[0]))
       .sort((a, b) => b.w.length - a.w.length || b.s - a.s);
     const g = el("div", "len-group start-group");

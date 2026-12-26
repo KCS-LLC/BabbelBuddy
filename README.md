@@ -11,7 +11,7 @@ A self-hosted word finder and multi-word solver for **Towers of Babble**. Enter 
 ## Features
 
 - **Solver.** Finds combinations of words that use up your whole rack, or leave as few letters as possible. It handles long racks (tested up to 60+ letters), and the search is time-boxed (1.5 to 12 s).
-  - Sort by fewest words, most words, best word (highest-scoring single word), longest word, starting vowels (most words that start with A, E, I, O or U), or **starts with a letter** (puts combos with the longest word starting with that letter first).
+  - Sort by fewest words, most words, best word (highest-scoring single word), longest word, starting vowels (most words that start with A, E, I, O or U), or **starts with** up to 6 letters (combos with a different word starting with each letter come first: all letters, then fewer, then by those words' points). Handy for finishing a word on the board: type the letters you still need. With a type set to ★ (e.g. towers), only those words count.
   - **Allow leftovers** ranks combos by the chosen sort first, even if that leaves letters unused. When it's off, fewest leftovers always comes first (except for "starts with").
   - **Pinned words** go into every combo. **Must-use letters** can't be left over.
   - **Near-misses** shows combos with 1 to 3 more letters left over than the best.
