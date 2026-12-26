@@ -1,0 +1,194 @@
+"""'Best use of letters': which words to play now, which tiles to keep, then one free reroll.
+
+Game rules (from the game's code, via the Magic Wand session; not all verified in play):
+- Playing a word does not refill the rack. A reroll replaces every rack tile except the ones staged
+  in the active word, so staging is the only way to keep tiles through a reroll.
+- A word's worth is the unit it makes: stat budget ~ letter points x length.
+- New tiles: weighted random with replacement. Vowel or consonant first, with
+  P(vowel) = clamp(0.4 + 0.35 * (0.4 - vowel share of the rack), 0.3, 0.7), 0.4 if empty;
+  then a letter by weight within the group.
+"""
+import random
+import time
+
+import numpy as np
+
+import solver
+from solver import SCORES, VOWELS, Filters, Lexicon
+
+WEIGHTS = dict(A=9, B=2, C=2, D=4, E=12, F=2, G=3, H=2, I=9, J=1, K=1, L=4, M=2, N=6, O=8, P=2, Q=1,
+               R=6, S=4, T=6, U=4, V=2, W=2, X=1, Y=2, Z=1)
+SAMPLES = 100
+BEAM = 30
+
+
+def value(w: str) -> int:
+    return sum(SCORES[c] for c in w) * len(w)
+
+
+class Planner:
+    def __init__(self, lex: Lexicon, flt: Filters, quest: str = "", round_vowel: str = "",
+                 banned: str = "", no_dupes: bool = False, minted: bool = False):
+        self.lex, self.flt, self.quest = lex, flt, quest
+        self.round_vowel, self.banned = round_vowel, set(banned)
+        self.no_dupes, self.minted = no_dupes, minted
+        self._allowed: dict[int, str] = {}    # sig -> a playable word (a quest word if any)
+        self._future: dict[tuple, tuple[float, float]] = {}
+        self.vals = lex.sig_score.astype(np.int64) * lex.sig_len
+        ok_len = (lex.sig_len >= flt.min_len) & (lex.sig_len <= flt.max_len)
+        self.vals[~ok_len] = -1
+        self._dead = np.zeros(len(self.vals), dtype=bool)   # sigs with no playable word
+
+    # ---------- words ----------
+    def word_for(self, sig: int) -> str:
+        if sig not in self._allowed:
+            ws = self.lex.allowed_words(sig, self.flt)
+            if self.quest and ws:
+                ws.sort(key=lambda w: not solver.quest_ok(w, self.quest))
+            self._allowed[sig] = ws[0] if ws else ""
+        return self._allowed[sig]
+
+    def options(self, rack: np.ndarray, k: int) -> list[tuple[int, str]]:
+        """The k most valuable playable words that fit, as (value, word)."""
+        sigs = self.lex.fitting_sigs(rack)
+        if not len(sigs):
+            return []
+        vals = self.vals[sigs]
+        out = []
+        for i in np.argsort(-vals, kind="stable"):
+            if vals[i] < 0:
+                break
+            w = self.word_for(int(sigs[i]))
+            if w:
+                out.append((int(vals[i]), w))
+                if len(out) == k:
+                    break
+        return out
+
+    def best(self, rack: np.ndarray) -> tuple[int, str]:
+        sigs = self.lex.fitting_sigs(rack)
+        vals = self.vals[sigs].copy()
+        while len(vals):
+            i = int(np.argmax(vals))
+            if vals[i] < 0:
+                break
+            s = int(sigs[i])
+            w = "" if self._dead[s] else self.word_for(s)
+            if w:
+                return int(vals[i]), w
+            self._dead[s] = True
+            vals[i] = -1
+        return 0, ""
+
+    def greedy(self, rack: np.ndarray) -> tuple[int, bool]:
+        """Total value from playing the best word repeatedly; and whether that clears the rack."""
+        total, rack = 0, rack.copy()
+        while True:
+            v, w = self.best(rack)
+            if not w:
+                return total, not rack.any()
+            total += v
+            rack -= solver.counts_of(w)
+
+    # ---------- draws ----------
+    def draw(self, kept: str, n: int, rng: random.Random) -> str:
+        tiles = list(kept)
+        for _ in range(n):
+            for _try in range(50):
+                vshare = sum(c in VOWELS for c in tiles) / len(tiles) if tiles else None
+                pv = 0.4 if vshare is None else min(0.7, max(0.3, 0.4 + 0.35 * (0.4 - vshare)))
+                group = VOWELS if rng.random() < pv else "BCDFGHJKLMNPQRSTVWXYZ"
+                c = rng.choices(group, [WEIGHTS[x] for x in group])[0]
+                if self.round_vowel and c in VOWELS and c != self.round_vowel:
+                    if rng.random() < 0.7:
+                        c = self.round_vowel
+                    else:
+                        cons = "BCDFGHJKLMNPQRSTVWXYZ"
+                        c = rng.choices(cons, [WEIGHTS[x] for x in cons])[0]
+                if c in self.banned or (self.no_dupes and c in tiles):
+                    continue
+                break
+            tiles.append(c)
+        return "".join(tiles)
+
+    def future(self, kept: str, n: int) -> tuple[float, float]:
+        """Expected value (and chance of clearing the rack) after rerolling n tiles, keeping `kept`."""
+        key = ("".join(sorted(kept)), n)
+        if key not in self._future:
+            if n <= 0 and not kept:
+                self._future[key] = (0.0, 1.0)
+            else:
+                rng = random.Random(hash(key) & 0xFFFF)
+                vals, clears = [], 0
+                for _ in range(SAMPLES):
+                    v, c = self.greedy(solver.counts_of(self.draw(kept, n, rng)))
+                    vals.append(v)
+                    clears += c
+                self._future[key] = (sum(vals) / len(vals), clears / SAMPLES)
+        return self._future[key]
+
+    def kept_by_relic(self, left: str) -> str:
+        return "".join(c for c in left if SCORES[c] >= 2) if self.minted else ""
+
+    # ---------- plans ----------
+    def plan(self, rack: str, staged: str = "", forced: bool = False, time_limit: float = 6.0) -> dict:
+        """Plans ranked by quest words now, then value now + expected value after one reroll.
+        `forced`: the level rerolls the rest of the rack after every word (so one word, then reroll)."""
+        t0 = time.monotonic()
+        start = solver.counts_of(rack)
+        # beam over sets of words to play now
+        states = {(): start}
+        frontier = [()]
+        depth = 1 if forced else 4
+        for _ in range(depth):
+            nxt = []
+            for s in frontier:
+                for v, w in self.options(states[s], BEAM):
+                    key = tuple(sorted(s + (w,)))
+                    if key not in states:
+                        states[key] = states[s] - solver.counts_of(w)
+                        nxt.append(key)
+            nxt.sort(key=lambda k: -sum(value(w) for w in k))
+            frontier = nxt[:BEAM]
+            if time.monotonic() - t0 > time_limit / 3:
+                break
+        plans = []
+        for words, left_counts in states.items():
+            left = "".join(chr(65 + i) * int(c) for i, c in enumerate(left_counts))
+            now = sum(value(w) for w in words)
+            q = sum(solver.quest_ok(w, self.quest) for w in words) if self.quest else 0
+            plans.append({"words": list(words), "now": now, "q": q, "left": left})
+        plans.sort(key=lambda p: (-p["q"], -p["now"]))
+        plans = plans[:60]
+        # what one free reroll is worth after each; and keeping (staging) high-point tiles
+        out = []
+        for p in plans:
+            if time.monotonic() - t0 > time_limit:
+                break
+            left = p["left"]
+            keeps = {staged + self.kept_by_relic(left)}
+            hi = sorted((c for c in left if SCORES[c] >= 4), key=lambda c: -SCORES[c])
+            for k in range(1, min(3, len(hi)) + 1):
+                keeps.add(staged + self.kept_by_relic(left) + "".join(hi[:k]))
+            for kept in keeps:
+                own = kept[len(staged):]   # tiles of this rack kept
+                rest = left
+                for c in own:
+                    rest = rest.replace(c, "", 1)
+                exp, clear = self.future(kept, len(rest))
+                out.append({**p, "keep": own, "reroll": len(rest), "after": round(exp, 1),
+                            "clear": round(clear, 2), "total": round(p["now"] + exp, 1)})
+        # also: no reroll at all (play the most now, keep the rest)
+        out.sort(key=lambda p: (-p["q"], -p["total"]))
+        res, seen = [], set()
+        for p in out:
+            key = (tuple(p["words"]), p["keep"])
+            if key in seen:
+                continue
+            seen.add(key)
+            res.append(p)
+            if len(res) == 8:
+                break
+        return {"plans": res, "elapsed": round(time.monotonic() - t0, 2),
+                "per_tile": {n: round(self.future(staged, n)[0] / max(1, n), 1) for n in (4, 8, 13)
+                             if time.monotonic() - t0 < time_limit + 2}}

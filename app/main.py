@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 import classes
 import game
+import planner
 import solver
 from solver import (MIN_LEN, QUESTS, Filters, Lexicon, letters_only, read_tsv, restriction_key_ok,
                     restrictions_ok)
@@ -197,6 +198,31 @@ def solve(req: SolveReq):
     return res
 
 
+class PlanReq(SolveReq):
+    staged: str = ""         # tiles already in the active word (a reroll keeps them)
+    round_vowel: str = ""    # level rule: one vowel per wave
+    banned: str = ""         # level rule: letters never drawn
+    no_dupes: bool = False   # level rule: the rack never holds two of a letter
+    minted: bool = False     # relic: tiles worth 2+ points survive a reroll
+    forced: bool = False     # level rule: every word rerolls the rest of the rack
+
+
+@app.post("/api/plan")
+def plan(req: PlanReq):
+    """Best use of letters: words to play now, tiles to keep, then one free reroll."""
+    lex = get_lex(req.dict)
+    rack = letters_only(req.letters)[:MAX_RACK]
+    if not rack:
+        return {"plans": []}
+    flt = make_filters(req.min_len, req.max_len, req.pos, req.exclude_nouns, req.quest, req.restrict,
+                       req.prefer, req.effects, req.need, req.harv, req.tinit, req.tlen, req.mlen)
+    quest = flt.quest if flt.quest != "kind3" else ""
+    rv = letters_only(req.round_vowel)[:1]
+    pl = planner.Planner(lex, flt, quest, rv if rv in solver.VOWELS else "", letters_only(req.banned),
+                         req.no_dupes, req.minted)
+    return pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0))
+
+
 @app.get("/api/meta")
 def meta(line: str, dict: str = DEFAULT_DICT, min_len: int = Query(8, ge=3, le=15), limit: int = Query(300, le=2000)):
     """Meta word helper: words of min_len+ letters that contain the initials already in a line
@@ -267,6 +293,11 @@ class Held(BaseModel):
 class BoardUpload(BaseModel):
     mystery: list[Mystery] = Field([], max_length=10)   # open mystery-word quests
     inventory: list[Held] = Field([], max_length=200)   # held, not placed
+    staged: str = Field("", max_length=20)        # tiles in the active word (kept by a reroll)
+    rack_capacity: int = Field(0, ge=0, le=60)
+    reroll_cost: int = Field(0, ge=0, le=100000)  # ore; 0 = free
+    round_vowel: str = Field("", max_length=1)    # one-vowel rule: this wave's vowel
+    relics: list[str] = Field([], max_length=50)  # relic ids, e.g. minted, clever, classist
     rack: str = Field("", max_length=200)
     level: str = Field("", max_length=100)
     quest: str = Field("", max_length=400)

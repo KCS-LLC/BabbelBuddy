@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
@@ -187,6 +187,8 @@ function filterParams() {
 // ---------- mystery-word quests ----------
 // {definition, length, answer} from Magic Wand; the answer stays hidden unless auto-solve is on
 let mystery = null;
+// rack rules from the last Magic Wand upload (for "Best use")
+let rackRules = {round_vowel: "", banned: "", no_dupes: false, reroll_cost: 0};
 function mysteryWord() {
   if (!isGame()) return "";
   if ($("#mystery-auto").checked && mystery?.answer) return clean(mystery.answer);
@@ -971,7 +973,8 @@ function applyLevelRules(rules, board) {
   const tick = k => { const c = $(`[data-restrict="${k}"]`); if (c) c.checked = true; };
   const NOTED = [/drawn tiles become/i, /never receive/i, /only one vowel is offered/i, /rack never holds/i,
                  /never drawn again/i, /building limit/i, /more towers than harvesters/i, /enem/i,
-                 /of your towers can hold modifiers/i];
+                 /of your towers can hold modifiers/i, /every word you make rerolls/i, /rack rerolls also reroll/i,
+                 /reroll prices/i, /starting rack is \d+ slots smaller/i, /upgrades/i];
   for (const raw of rules) {
     const r = String(raw).trim();
     let m;
@@ -1008,6 +1011,23 @@ async function boardLoad() {
   writeBoard([...(d.towers || []), ...(d.harvesters || [])].map(b => ({word: clean(b.word), modifiers: (b.modifiers || []).map(clean).filter(Boolean), starting: !!b.starting})));
   $("#board-held").value = (d.inventory || []).map(h => (h.starting ? "*" : "") + clean(h.word)).filter(t => clean(t)).join("\n");
   if (d.rack) { $("#letters").value = clean(d.rack); renderRack(); save(); }
+  // rack rules and relics for "Best use"
+  $("#plan-staged").value = clean(d.staged || "");
+  rackRules = {round_vowel: clean(d.round_vowel || "").slice(0, 1), banned: "", no_dupes: false,
+               reroll_cost: +d.reroll_cost || 0};
+  $("#plan-forced").checked = false;
+  for (const raw of d.restrictions || []) {
+    const r = String(raw);
+    if (/every word you make rerolls the rest/i.test(r)) $("#plan-forced").checked = true;
+    else if (/never holds two/i.test(r)) rackRules.no_dupes = true;
+    else if (/never (receive|draw|get|offer)/i.test(r) && !/used \d+ times/i.test(r))
+      rackRules.banned += (r.match(/\b[A-Z]\b/g) || []).join("");
+  }
+  if (Array.isArray(d.relics)) {
+    const relics = d.relics.map(x => String(x).toLowerCase());
+    $("#plan-minted").checked = relics.includes("minted");
+    $("#board-classist").checked = relics.includes("classist");
+  }
   const rules = applyLevelRules(d.restrictions || [], d);
   // an open mystery-word quest (the major one if several); a new definition clears the old guess
   const myst = (d.mystery || []).find(m => m.major) || (d.mystery || [])[0] || null;
@@ -1027,6 +1047,52 @@ async function boardLoad() {
   out.prepend(...notes.reverse());
   if (clean($("#letters").value)) go();   // re-run the word search with the level's rules
 }
+// ---------- best use of letters ----------
+let planSeq = 0;
+async function planGo() {
+  const letters = clean($("#letters").value);
+  const box = $("#plan-box"), out = $("#plan-out");
+  box.classList.remove("hidden");
+  if (!letters) { out.replaceChildren(el("div", "hint", "Enter your letters first.")); return; }
+  const seq = ++planSeq;
+  out.replaceChildren(el("div", "hint", "Working it out…"));
+  const body = {letters, ...filterParams(), time_limit: +$("#time_limit").value,
+                staged: clean($("#plan-staged").value), minted: $("#plan-minted").checked,
+                forced: $("#plan-forced").checked, ...rackRules};
+  let d;
+  try {
+    const r = await fetch("/api/plan", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    d = await r.json();
+  } catch { d = null; }
+  if (seq !== planSeq) return;
+  if (!d || !d.plans) { out.replaceChildren(el("div", "hint", d?.detail || "Couldn't work it out.")); return; }
+  out.replaceChildren();
+  if (!d.plans.length) { out.append(el("div", "hint", "No playable words with these letters and filters.")); return; }
+  const q = activeQuest() && activeQuest() !== "kind3";
+  out.append(el("div", "hint", "Value = letter points × length (the unit's stat budget). " +
+    "\"After\" is the average from one free reroll of the tiles left, played as well as a quick search can." +
+    (q ? ` Plans with more ${questLabel()} words come first.` : "") +
+    (rackRules.reroll_cost ? ` Note: Magic Wand says your next reroll costs ${rackRules.reroll_cost} ore.` : "")));
+  d.plans.forEach((p, i) => {
+    const row = el("div", "plan-row" + (i === 0 ? " top" : ""));
+    row.append(el("span", "pw", p.words.length ? "Play " + p.words.join(" + ") : "Play nothing"),
+               el("small", null, p.words.length ? `(${p.now}${q && p.q ? `, ${p.q}★` : ""})` : ""));
+    if (p.keep) row.append(el("span", null, `· keep ${p.keep} (stage it before rerolling)`));
+    row.append(el("span", null, p.reroll ? `· reroll ${p.reroll} → ~${p.after}` : p.left ? "· keep the rest" : "· rack clear!"),
+               el("b", null, `= ${p.total}`));
+    if (p.reroll) row.append(el("small", "hint", `rack clear after: ${Math.round(p.clear * 100)}%`));
+    if (p.words.length) {
+      const b = el("button", "link", "pin these");
+      b.title = "Pin these words in the Solve tab";
+      b.onclick = () => { $("#must_words").value = p.words.join(" "); save(); setTab("solve"); solve(); };
+      row.append(b);
+    }
+    out.append(row);
+  });
+}
+$("#plan-go").onclick = planGo;
+$("#plan-close").onclick = () => $("#plan-box").classList.add("hidden");
+$$("#plan-minted, #plan-forced").forEach(c => c.addEventListener("change", planGo));
 $("#board-go").onclick = boardCheck;
 $("#board-load").onclick = boardLoad;
 $("#board-in").addEventListener("input", save);
