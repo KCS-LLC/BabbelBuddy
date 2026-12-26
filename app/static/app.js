@@ -828,15 +828,18 @@ function useMeta(need) {
 $("#meta-line").addEventListener("input", () => { clearTimeout(metaTimer); metaTimer = setTimeout(metaSearch, 250); });
 
 // ---------- board: secret classes ----------
-// "WORD: MOD, MOD" per line -> [{word, modifiers}]
+// "WORD: MOD, MOD" per line -> [{word, modifiers, starting}]; a leading * marks a starting
+// building (brought into the level)
 function parseBoard() {
   return $("#board-in").value.split("\n").map(line => {
     const [w, rest = ""] = line.split(":");
-    return {word: clean(w), modifiers: rest.split(/[,\s]+/).map(clean).filter(Boolean)};
+    return {word: clean(w), modifiers: rest.split(/[,\s]+/).map(clean).filter(Boolean),
+            starting: w.trim().startsWith("*")};
   }).filter(b => b.word);
 }
 function writeBoard(list) {
-  $("#board-in").value = list.map(b => b.word + (b.modifiers.length ? ": " + b.modifiers.join(", ") : "")).join("\n");
+  $("#board-in").value = list.map(b => (b.starting ? "*" : "") + b.word +
+    (b.modifiers.length ? ": " + b.modifiers.join(", ") : "")).join("\n");
   save();
 }
 const STAT_NAMES = {max_hp: "max HP", attack_speed: "attack speed", harvest_amount: "harvest amount",
@@ -850,7 +853,7 @@ async function boardCheck() {
   out.replaceChildren(el("div", "hint", "Checking…"));
   const body = {buildings, rack: $("#board-suggest").checked ? clean($("#letters").value) : "",
                 classist: $("#board-classist").checked, slots: +$("#board-slots").value,
-                tower_slots: $("#rule-t1").checked ? 1 : 0,
+                tower_slots: $("#rule-t1").checked ? 1 : 0, starting_one_mod: $("#rule-start1").checked,
                 base1: $$("[data-base1]:checked").map(c => c.dataset.base1),
                 unique_mod_len: $("#rule-mlen").checked, mlen: $("#mlen").value,
                 restrict: restrictions(), need: clean($("#need").value)};
@@ -875,6 +878,7 @@ function buildingCard(b, i) {
   const card = el("div", "bcard");
   const head = el("div", "bhead");
   head.append(el("b", null, b.word), el("span", "pos k" + (b.kind || "x"), KIND_BADGE[b.kind] || "?"));
+  if (b.starting) head.append(el("small", "hint", "starting"));
   for (const m of b.modifiers || []) head.append(el("span", m.ok ? "bmod" : "bmod bad", m.word + (m.ok ? "" : " ✗")));
   if (b.free_slots != null) head.append(el("small", "hint", ` ${b.free_slots} free slot${b.free_slots === 1 ? "" : "s"}`));
   card.append(head);
@@ -923,7 +927,7 @@ function applyLevelRules(rules, board) {
   $$("[data-restrict]").forEach(c => c.checked = false);
   $("#minpt").value = ""; $("#sumpts").value = ""; $("#need").value = "";
   $$("#tinit, #tlen, #mlen").forEach(i => i.value = "");
-  $("#rule-t1").checked = false; $("#rule-mlen").checked = false;
+  $("#rule-t1").checked = false; $("#rule-start1").checked = false; $("#rule-mlen").checked = false;
   $$("[data-base1]").forEach(c => c.checked = false);
   $("#min_len").value = 3;
   const towers = (board.towers || []).map(b => clean(b.word)).filter(Boolean);
@@ -931,7 +935,7 @@ function applyLevelRules(rules, board) {
   const lens = ws => [...new Set(ws.map(w => w.length))].sort((a, b) => a - b).join(",");
   const tick = k => { const c = $(`[data-restrict="${k}"]`); if (c) c.checked = true; };
   const NOTED = [/drawn tiles become/i, /never receive/i, /only one vowel is offered/i, /rack never holds/i,
-                 /never drawn again/i, /building limit/i, /more towers than harvesters/i, /enem/i, /starting towers/i,
+                 /never drawn again/i, /building limit/i, /more towers than harvesters/i, /enem/i,
                  /of your towers can hold modifiers/i];
   for (const raw of rules) {
     const r = String(raw).trim();
@@ -951,6 +955,7 @@ function applyLevelRules(rules, board) {
     else if (/end with a consonant/i.test(r)) tick("endcons");
     else if ((m = r.match(/include the letter '?([a-z])'?/i))) $("#need").value = m[1].toUpperCase();
     else if (/^towers can hold only 1 modifier/i.test(r)) $("#rule-t1").checked = true;
+    else if (/^starting towers can only hold one mod/i.test(r)) $("#rule-start1").checked = true;
     else if ((m = r.match(/1 base (damage|range|hp)/i))) { const c = $(`[data-base1="${m[1].toLowerCase()}"]`); if (c) c.checked = true; }
     else if (/start with different letters/i.test(r)) $("#tinit").value = [...new Set(towers.map(w => w[0]))].join("");
     else if (/new tower needs a unique word length/i.test(r)) $("#tlen").value = lens(towers);
@@ -965,7 +970,7 @@ async function boardLoad() {
   let d;
   try { d = await (await fetch("/api/board")).json(); } catch { d = null; }
   if (!d || !(d.towers || d.harvesters)) { $("#board-out").replaceChildren(el("div", "hint", "Magic Wand hasn't sent a board yet.")); return; }
-  writeBoard([...(d.towers || []), ...(d.harvesters || [])].map(b => ({word: clean(b.word), modifiers: (b.modifiers || []).map(clean).filter(Boolean)})));
+  writeBoard([...(d.towers || []), ...(d.harvesters || [])].map(b => ({word: clean(b.word), modifiers: (b.modifiers || []).map(clean).filter(Boolean), starting: !!b.starting})));
   if (d.rack) { $("#letters").value = clean(d.rack); renderRack(); save(); }
   const rules = applyLevelRules(d.restrictions || [], d);
   // an open mystery-word quest (the major one if several); a new definition clears the old guess
@@ -990,5 +995,5 @@ $("#board-go").onclick = boardCheck;
 $("#board-load").onclick = boardLoad;
 $("#board-in").addEventListener("input", save);
 $("#board-slots").addEventListener("change", () => { save(); boardCheck(); });
-$$("#board-classist, #rule-t1, #rule-mlen, [data-base1]").forEach(c => c.addEventListener("change", boardCheck));
+$$("#board-classist, #rule-t1, #rule-start1, #rule-mlen, [data-base1]").forEach(c => c.addEventListener("change", boardCheck));
 $("#meta-min").addEventListener("change", metaSearch);

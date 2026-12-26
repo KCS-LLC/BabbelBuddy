@@ -247,6 +247,7 @@ def check(word: str, dict: str = DEFAULT_DICT):
 class Building(BaseModel):
     word: str = Field("", max_length=40)
     modifiers: list[str] = Field([], max_length=6)
+    starting: bool = False   # brought into the level (for "Starting towers can only hold one mod")
 
 
 class Mystery(BaseModel):
@@ -317,6 +318,7 @@ class EvalReq(BaseModel):
     classist: bool = False         # the relic that lowers every threshold to 2/3
     slots: int = Field(2, ge=1, le=3)   # modifier slots per building
     tower_slots: int = Field(0, ge=0, le=3)   # level rule "Towers can hold only 1 modifier" (0 = slots)
+    starting_one_mod: bool = False   # level rule "Starting towers can only hold one mod"
     base1: list[str] = Field([], max_length=3)   # level rules "1 base damage/range/HP"
     suggest: bool = True
     restrict: str = ""
@@ -381,6 +383,9 @@ def eval_board(req: EvalReq):
         ev = evf(mods)
         row.update(ev)
         slots = req.tower_slots if kind == "T" and req.tower_slots else req.slots
+        if kind == "T" and b.starting and req.starting_one_mod:
+            slots = 1
+        row["starting"] = b.starting
         free = slots - len(mods)
         row["free_slots"] = max(0, free)
         if free > 0 and mods_avail:
