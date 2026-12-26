@@ -181,6 +181,33 @@ def solve(req: SolveReq):
     return res
 
 
+@app.get("/api/meta")
+def meta(line: str, dict: str = DEFAULT_DICT, min_len: int = Query(8, ge=3, le=15), limit: int = Query(300, le=2000)):
+    """Meta word helper: words of min_len+ letters that contain the initials already in a line
+    of buildings ("?" = an empty spot). Each result says which initials are still needed."""
+    pat = re.sub(r"[^A-Z?]", "", line.upper())[:15]
+    if not pat.strip("?"):
+        return {"line": pat, "total": 0, "words": []}
+    lex = get_lex(dict)
+    rx = re.compile("(?=(" + pat.replace("?", "[A-Z]") + "))")
+    skip = blocked() | GAME_BLACKLIST
+    fixed = sum(c != "?" for c in pat)
+    out = []
+    for w in lex.words:
+        if len(w) < min_len or len(w) < len(pat) or w in skip:
+            continue
+        m = rx.search(w)
+        if not m:
+            continue
+        at = m.start()
+        # the word's letters outside the line's filled spots, in order
+        needed = w[:at] + "".join(c for c, p in zip(w[at:at + len(pat)], pat) if p == "?") + w[at + len(pat):]
+        out.append({"w": w, "at": at, "need": needed, "n": len(w) - fixed, "p": lex.pos_of.get(w, ""),
+                    "s": lex.score(w)})
+    out.sort(key=lambda r: (r["n"], -r["s"], r["w"]))
+    return {"line": pat, "total": len(out), "words": out[:limit]}
+
+
 @app.get("/api/check")
 def check(word: str, dict: str = DEFAULT_DICT):
     """Definition (from the current list) plus which lists contain the word."""

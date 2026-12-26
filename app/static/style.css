@@ -137,3 +137,9 @@ button.link { background: none; border: none; padding: 0 0 0 .5rem; color: var(-
   border-radius: 0 6px 6px 0; border-left: none; font-family: ui-monospace, monospace; }
 .word.startw { border-color: var(--accent2); background: #1c3047; }
 .start-group { border: 1px solid var(--accent2); border-radius: 8px; padding: .6rem; background: #17222f; }
+.meta-in { margin: .4rem 0; gap: .4rem; }
+.meta-list { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; max-height: 22rem; overflow-y: auto; }
+.meta-word { font-family: ui-monospace, monospace; letter-spacing: .05em; }
+.meta-word .placed { color: var(--muted); }
+.meta-word .needed { color: var(--accent); font-weight: 700; }
+.meta-word small { color: var(--muted); }

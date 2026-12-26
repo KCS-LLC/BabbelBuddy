@@ -172,6 +172,17 @@
         </div>
       </div>
     </details>
+    <details class="tools" id="meta-tools">
+      <summary>Meta word helper: buildings in a line whose initials spell a word</summary>
+      <div class="inline meta-in">
+        <input id="meta-line" class="letters-in" placeholder="line so far, e.g. F?RMA" autocomplete="off" maxlength="15">
+        <select id="meta-min" title="Minimum word length">
+          <option value="8" selected>8+ letters</option><option value="6">6+</option><option value="9">9+</option><option value="10">10+</option>
+        </select>
+      </div>
+      <small class="hint">Type the first letters of the buildings already in the line, in order (left to right or top to bottom), with <b>?</b> for an empty spot. The list shows words that fit, fewest missing letters first. Click one to look for words starting with the letters it still needs.</small>
+      <div id="meta-out"></div>
+    </details>
   </section>
 
   <section id="solve-out" class="panel out">

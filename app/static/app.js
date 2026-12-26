@@ -719,3 +719,49 @@ $("#block-word").addEventListener("keydown", e => { if (e.key === "Enter") $("#b
   if (!$("#dict").value) { $("#dict").value = defaultDict; syncDictMode(); }   // saved list no longer exists
   renderBlocked((await (await fetch("/api/blocked")).json()).words);
 })();
+
+// ---------- meta word helper ----------
+// A line of buildings spells a word with their initials. Given the initials so far ("?" for
+// an empty spot), list words that fit and the initials still needed.
+let metaTimer = null, metaSeq = 0;
+async function metaSearch() {
+  const line = $("#meta-line").value.toUpperCase().replace(/[^A-Z?]/g, "");
+  const out = $("#meta-out");
+  if (!line.replace(/\?/g, "")) { out.replaceChildren(); return; }
+  const seq = ++metaSeq;
+  const q = new URLSearchParams({line, dict: $("#dict").value, min_len: $("#meta-min").value});
+  let d;
+  try { d = await (await fetch("/api/meta?" + q)).json(); } catch { d = null; }
+  if (seq !== metaSeq) return;   // a newer search is under way
+  if (!d || !d.words) { out.replaceChildren(el("div", "hint", "Search failed.")); return; }
+  out.replaceChildren(el("div", "hint", d.total
+    ? `${d.total} words fit${d.total > d.words.length ? `, showing ${d.words.length}` : ""}. Grey letters are already in the line.`
+    : "No word fits this line."));
+  const list = el("div", "meta-list");
+  for (const r of d.words) {
+    const b = el("button", "meta-word");
+    b.title = `Still needed: ${[...r.need].join(" ")}. Click to find words starting with these letters.`;
+    const word = el("span", "mw");
+    [...r.w].forEach((c, i) => {
+      const placed = i >= r.at && i < r.at + d.line.length && d.line[i - r.at] !== "?";
+      word.append(el("span", placed ? "placed" : "needed", c));
+    });
+    b.append(word, el("small", null, ` +${r.n}`));
+    b.onclick = () => useMeta(r.need);
+    list.append(b);
+  }
+  out.append(list);
+}
+// look for words starting with the letters a meta word still needs
+function useMeta(need) {
+  startLetter = startLetters(need);
+  $$(".start-letter").forEach(i => i.value = startLetter);
+  solveSort = "start";
+  markSorts();
+  setTab("solve");
+  save();
+  if (clean($("#letters").value)) solve();
+  $("#solve-out").scrollIntoView({behavior: "smooth", block: "start"});
+}
+$("#meta-line").addEventListener("input", () => { clearTimeout(metaTimer); metaTimer = setTimeout(metaSearch, 250); });
+$("#meta-min").addEventListener("change", metaSearch);
