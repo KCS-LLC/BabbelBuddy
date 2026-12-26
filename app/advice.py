@@ -1,0 +1,138 @@
+"""Advice sent back to Magic Wand with each board upload: the top "Best use" plan as a few short
+lines. The page's own choices (dictionary, word types, quest, mystery guess...) come from the
+prefs the page last saved; the level's rules come from the upload itself, read the same way the
+page reads them (app.js applyLevelRules)."""
+import re
+
+import planner
+import solver
+from solver import SCORES, letters_only
+
+MAX_LINES, MAX_CHARS = 8, 80
+
+
+def level_rules(restrictions: list[str], board: dict) -> dict:
+    """The upload's level rules as filter settings. Mirrors applyLevelRules in app.js."""
+    out = {"min_len": None, "restrict": [], "need": "", "tinit": "", "tlen": "", "mlen": "",
+           "forced": False, "banned": "", "no_dupes": False}
+    towers = [letters_only(b.get("word", "")) for b in board.get("towers", [])]
+    towers = [w for w in towers if w]
+    mods = [letters_only(m) for b in board.get("towers", []) + board.get("harvesters", [])
+            for m in b.get("modifiers", [])]
+    mods = [m for m in mods if m]
+    lens = lambda ws: ",".join(str(n) for n in sorted({len(w) for w in ws}))
+    for raw in restrictions:
+        r = str(raw).strip()
+        if m := re.search(r"only words (\d+)\+ letters", r, re.I):
+            out["min_len"] = max(3, int(m[1]))
+        elif m := re.search(r"total (\d+)\+ letter points", r, re.I):
+            out["restrict"].append(f"sum{int(m[1])}")
+        elif m := re.search(r"need a letter worth (\d+)\+ points", r, re.I):
+            p = next((v for v in (2, 3, 4, 5, 8, 10) if v >= int(m[1])), 10)
+            out["restrict"].append(f"pts{p}")
+        elif re.search(r"two letters worth 2\+", r, re.I):
+            out["restrict"].append("pts2x2")
+        elif re.search(r"same letter twice", r, re.I):
+            out["restrict"].append("twice")
+        elif re.search(r"cannot repeat a letter", r, re.I):
+            out["restrict"].append("norepeat")
+        elif re.search(r"start with a vowel", r, re.I):
+            out["restrict"].append("startvowel")
+        elif re.search(r"start with a consonant", r, re.I):
+            out["restrict"].append("startcons")
+        elif re.search(r"end with a vowel", r, re.I):
+            out["restrict"].append("endvowel")
+        elif re.search(r"end with a consonant", r, re.I):
+            out["restrict"].append("endcons")
+        elif m := re.search(r"include the letter '?([a-z])'?", r, re.I):
+            out["need"] = m[1].upper()
+        elif re.search(r"start with different letters", r, re.I):
+            out["tinit"] = "".join(sorted({w[0] for w in towers}))
+        elif re.search(r"new tower needs a unique word length", r, re.I):
+            out["tlen"] = lens(towers)
+        elif re.search(r"new modifier needs a unique word length", r, re.I):
+            out["mlen"] = lens(mods)
+        elif re.search(r"every word you make rerolls the rest", r, re.I):
+            out["forced"] = True
+        elif re.search(r"never holds two", r, re.I):
+            out["no_dupes"] = True
+        elif re.search(r"never (receive|draw|get|offer)", r, re.I) and not re.search(r"used \d+ times", r, re.I):
+            out["banned"] += "".join(re.findall(r"\b[A-Z]\b", r))
+    return out
+
+
+def quest_for(prefs: dict, board: dict) -> tuple[str, bool]:
+    """The quest to aim for, and whether it is a mystery answer the user hasn't chosen to see."""
+    mysteries = board.get("mystery") or []
+    myst = next((m for m in mysteries if m.get("major")), mysteries[0] if mysteries else None)
+    if myst:
+        if prefs.get("mystery_auto") and letters_only(myst.get("answer", "")):
+            return "word:" + letters_only(myst["answer"]), False
+        guess = letters_only(prefs.get("mystery_guess", ""))
+        if len(guess) >= 3 and prefs.get("mystery_def", "") == myst.get("definition", ""):
+            return "word:" + guess, False
+    return prefs.get("quest", ""), False
+
+
+def fit(s: str) -> str:
+    return s if len(s) <= MAX_CHARS else s[:MAX_CHARS - 1] + "…"
+
+
+def build(lex, make_filters, board: dict, prefs: dict, time_limit: float = 5.0) -> dict | None:
+    rack = letters_only(board.get("rack", ""))
+    if not rack:
+        return None
+    restrictions = board.get("restrictions") or []
+    lv = level_rules(restrictions, board)
+    if restrictions:   # a level's rules replace the old level's, as on the page
+        min_len, restrict, need = lv["min_len"] or 3, lv["restrict"], lv["need"]
+        tinit, tlen, mlen = lv["tinit"], lv["tlen"], lv["mlen"]
+    else:
+        min_len, restrict, need = prefs.get("min_len", 3), str(prefs.get("restrict", "")).split(","), prefs.get("need", "")
+        tinit, tlen, mlen = prefs.get("tinit", ""), prefs.get("tlen", ""), prefs.get("mlen", "")
+    quest, _ = quest_for(prefs, board)
+    flt = make_filters(int(min_len or 3), int(prefs.get("max_len", 15) or 15), prefs.get("pos", ""),
+                       bool(prefs.get("exclude_nouns")), quest, ",".join(r for r in restrict if r),
+                       prefs.get("prefer", ""), prefs.get("effects", ""), need, prefs.get("harv", ""),
+                       tinit, tlen, mlen)
+    relics = [str(r).lower() for r in board.get("relics") or []]
+    minted = "minted" in relics or bool(prefs.get("minted"))
+    rv = letters_only(board.get("round_vowel", ""))[:1]
+    cost = int(board.get("reroll_cost") or 0)
+    ore = (board.get("resources") or {}).get("ore")
+    can_reroll = ore is None or cost <= int(ore)
+    pl = planner.Planner(lex, flt, flt.quest if flt.quest != "kind3" else "",
+                         rv if rv in solver.VOWELS else "", lv["banned"], lv["no_dupes"], minted)
+    res = pl.plan(rack, letters_only(board.get("staged", ""))[:15], lv["forced"], time_limit,
+                  can_reroll=can_reroll)
+    if not res["plans"]:
+        return None
+    top = res["plans"][0]
+    star = lambda w: w + "★" if quest and solver.quest_ok(w, flt.quest) else w
+    wave = f"Wave {board['wave']}/{board.get('wave_total') or '?'} · " if board.get("wave") else ""
+    title = fit(f"{wave}Best use: ~{top['total']:g} value")
+    lines = []
+    lines.append(fit("Play: " + ", ".join(star(w) for w in top["words"]) + f"  ({top['now']})")
+                 if top["words"] else "Play nothing yet")
+    if top["keep"]:
+        lines.append(fit(f"Keep typed: {top['keep']}  (stage it before rerolling)"))
+    if top["reroll"] and top["after"] < 1:   # too few tiles for a reroll to help
+        lines.append(fit(f"Keep the rest: {top['left']}"))
+    elif top["reroll"]:
+        price = "free" if cost == 0 else f"{cost} ore"
+        lines.append(fit(f"Then reroll {top['reroll']} tiles ({price}) → ~{top['after']:g} more"))
+    elif not top["left"]:
+        lines.append("Rack clear! +10 wood, +10 ore, +5 crystal")
+    elif top["left"]:
+        lines.append(fit(f"Keep the rest: {top['left']}"))
+    if not can_reroll:
+        lines.append(fit(f"No reroll: it costs {cost} ore, you have {ore}"))
+    if quest and not top.get("q"):
+        lines.append("No quest word fits this rack")
+    for alt in res["plans"][1:3]:
+        if len(lines) >= MAX_LINES:
+            break
+        how = f", keep {alt['keep']}" if alt["keep"] else ""
+        how += f", reroll {alt['reroll']}" if alt["reroll"] and alt["after"] >= 1 else ""
+        lines.append(fit("Or: " + (", ".join(star(w) for w in alt["words"]) or "nothing") + how + f"  (~{alt['total']:g})"))
+    return {"title": title, "lines": lines[:MAX_LINES]}

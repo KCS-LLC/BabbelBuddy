@@ -131,9 +131,11 @@ class Planner:
         return "".join(c for c in left if SCORES[c] >= 2) if self.minted else ""
 
     # ---------- plans ----------
-    def plan(self, rack: str, staged: str = "", forced: bool = False, time_limit: float = 6.0) -> dict:
+    def plan(self, rack: str, staged: str = "", forced: bool = False, time_limit: float = 6.0,
+             can_reroll: bool = True) -> dict:
         """Plans ranked by quest words now, then value now + expected value after one reroll.
-        `forced`: the level rerolls the rest of the rack after every word (so one word, then reroll)."""
+        `forced`: the level rerolls the rest of the rack after every word (so one word, then reroll).
+        `can_reroll`: False when the player can't afford a reroll."""
         t0 = time.monotonic()
         start = solver.counts_of(rack)
         # beam over sets of words to play now
@@ -166,6 +168,10 @@ class Planner:
             if time.monotonic() - t0 > time_limit:
                 break
             left = p["left"]
+            if not can_reroll and not forced:   # can't afford it: play now, keep the rest
+                out.append({**p, "keep": "", "reroll": 0, "after": 0.0,
+                            "clear": 0.0 if left else 1.0, "total": float(p["now"])})
+                continue
             keeps = {staged + self.kept_by_relic(left)}
             hi = sorted((c for c in left if SCORES[c] >= 4), key=lambda c: -SCORES[c])
             for k in range(1, min(3, len(hi)) + 1):

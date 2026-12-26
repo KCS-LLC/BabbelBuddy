@@ -31,6 +31,22 @@ function save() {
   FIELDS.forEach(f => { if ($("#" + f)) s[f] = $("#" + f).value; });   // (game-only fields may be absent)
   localStorage.setItem("babble", JSON.stringify(s));
   renderSummary();
+  sendPrefs();
+}
+// with Magic Wand on, the server gets the page's choices so the advice it sends back matches
+let prefsTimer = null;
+function sendPrefs() {
+  if ($("#wand")?.classList.contains("hidden")) return;
+  clearTimeout(prefsTimer);
+  prefsTimer = setTimeout(() => {
+    const f = filterParams();
+    const body = {dict: f.dict, quest: $("#quest").value, pos: f.pos, prefer: f.prefer, effects: f.effects,
+                  harv: f.harv, exclude_nouns: f.exclude_nouns, min_len: f.min_len, max_len: f.max_len,
+                  restrict: f.restrict, need: f.need, tinit: f.tinit || "", tlen: f.tlen || "", mlen: f.mlen || "",
+                  minted: $("#plan-minted").checked, mystery_def: mystery?.definition || "",
+                  mystery_guess: clean($("#mystery-guess").value), mystery_auto: $("#mystery-auto").checked};
+    fetch("/api/prefs", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)}).catch(() => {});
+  }, 800);
 }
 // the filters in force, as a line of pills at the top of the sidebar
 function renderSummary() {
@@ -215,6 +231,7 @@ function filterParams() {
 let mystery = null;
 // rack rules from the last Magic Wand upload (for "Best use")
 let rackRules = {round_vowel: "", banned: "", no_dupes: false, reroll_cost: 0};
+let rackOre = null;   // ore on hand, if Magic Wand sent it
 function mysteryWord() {
   if (!isGame()) return "";
   if ($("#mystery-auto").checked && mystery?.answer) return clean(mystery.answer);
@@ -812,6 +829,7 @@ $("#block-word").addEventListener("keydown", e => { if (e.key === "Enter") $("#b
   if (!$("#wand").classList.contains("hidden")) {
     $("#wand-live").checked = localStorage.getItem("babble-live") === "1";
     wandPoll();
+    sendPrefs();
   }
 })();
 
@@ -988,6 +1006,20 @@ function buildingCard(b, i) {
 }
 // Level rules as the game words them -> page settings. Returns what was applied, what was only
 // noted (affects the letters dealt or the map, not which words to pick) and what wasn't recognised.
+// Same level, newer board: only update the rules that depend on what's built
+function refreshBuiltRules(rules, board) {
+  const towers = (board.towers || []).map(b => clean(b.word)).filter(Boolean);
+  const modWords = [...(board.towers || []), ...(board.harvesters || [])].flatMap(b => (b.modifiers || []).map(clean)).filter(Boolean);
+  const lens = ws => [...new Set(ws.map(w => w.length))].sort((a, b) => a - b).join(",");
+  for (const raw of rules) {
+    const r = String(raw);
+    if (/start with different letters/i.test(r)) $("#tinit").value = [...new Set(towers.map(w => w[0]))].join("");
+    else if (/new tower needs a unique word length/i.test(r)) $("#tlen").value = lens(towers);
+    else if (/new modifier needs a unique word length/i.test(r)) $("#mlen").value = lens(modWords);
+  }
+  save();
+  return {applied: [], noted: [], unknown: [], same: true};
+}
 function applyLevelRules(rules, board) {
   const res = {applied: [], noted: [], unknown: []};
   if (!rules.length) return res;   // nothing read: leave the current settings alone
@@ -1043,7 +1075,11 @@ function wandStatus(d, fresh) {
   if (!d || !d.received_at) { s.textContent = "No board from Magic Wand yet."; return; }
   const t = new Date(d.received_at);
   const when = isNaN(t) ? d.received_at : t.toLocaleTimeString();
-  s.textContent = `${d.level ? `Level ${d.level} · ` : ""}board from ${when}` +
+  const res = d.resources || {};
+  const stock = ["wood", "ore", "crystal"].filter(k => res[k] != null).map(k => `${res[k]} ${k}`).join(", ");
+  s.textContent = `${d.level ? `Level ${d.level} · ` : ""}` +
+    (d.wave ? `wave ${d.wave}${d.wave_total ? "/" + d.wave_total : ""}${d.phase ? ` (${d.phase})` : ""} · ` : "") +
+    (stock ? `${stock} · ` : "") + `board from ${when}` +
     (d.received_at !== wandSeen ? " · new, not loaded" : "");
   s.classList.toggle("fresh", !!fresh);
   if (fresh) setTimeout(() => s.classList.remove("fresh"), 4000);
@@ -1073,6 +1109,7 @@ async function boardLoad(given) {
   $("#plan-staged").value = clean(d.staged || "");
   rackRules = {round_vowel: clean(d.round_vowel || "").slice(0, 1), banned: "", no_dupes: false,
                reroll_cost: +d.reroll_cost || 0};
+  rackOre = d.resources && d.resources.ore != null ? +d.resources.ore : null;
   $("#plan-forced").checked = false;
   for (const raw of d.restrictions || []) {
     const r = String(raw);
@@ -1086,7 +1123,12 @@ async function boardLoad(given) {
     $("#plan-minted").checked = relics.includes("minted");
     $("#board-classist").checked = relics.includes("classist");
   }
-  const rules = applyLevelRules(d.restrictions || [], d);
+  // the level's rules: applied when they change (a new level), so later uploads in the same
+  // level don't undo settings changed by hand; the "already built" lists follow the board
+  const rulesKey = JSON.stringify([d.level || "", d.restrictions || []]);
+  const sameLevel = rulesKey === localStorage.getItem("babble-rules");
+  const rules = sameLevel ? refreshBuiltRules(d.restrictions || [], d) : applyLevelRules(d.restrictions || [], d);
+  localStorage.setItem("babble-rules", rulesKey);
   // an open mystery-word quest (the major one if several); a new definition clears the old guess
   const myst = (d.mystery || []).find(m => m.major) || (d.mystery || [])[0] || null;
   if (myst?.definition !== mystery?.definition) { $("#mystery-guess").value = ""; $("#mystery-list").replaceChildren(); }
@@ -1119,7 +1161,8 @@ async function planGo() {
   out.replaceChildren(el("div", "hint", "Working it out…"));
   const body = {letters, ...filterParams(), time_limit: +$("#time_limit").value,
                 staged: clean($("#plan-staged").value), minted: $("#plan-minted").checked,
-                forced: $("#plan-forced").checked, ...rackRules};
+                forced: $("#plan-forced").checked, ...rackRules,
+                can_reroll: rackOre == null || rackRules.reroll_cost <= rackOre};
   let d;
   try {
     const r = await fetch("/api/plan", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
@@ -1133,7 +1176,8 @@ async function planGo() {
   out.append(el("div", "hint", "Value = letter points × length (the unit's stat budget). " +
     "\"After\" is the average from one free reroll of the tiles left, played as well as a quick search can." +
     (q ? ` Plans with more ${questLabel()} words come first.` : "") +
-    (rackRules.reroll_cost ? ` Note: Magic Wand says your next reroll costs ${rackRules.reroll_cost} ore.` : "")));
+    (body.can_reroll ? (rackRules.reroll_cost ? ` Note: your next reroll costs ${rackRules.reroll_cost} ore.` : "")
+      : ` You can't afford a reroll (${rackRules.reroll_cost} ore, you have ${rackOre}), so no plan rerolls.`)));
   d.plans.forEach((p, i) => {
     const row = el("div", "plan-row" + (i === 0 ? " top" : ""));
     row.append(el("span", "pw", p.words.length ? "Play " + p.words.join(" + ") : "Play nothing"),
@@ -1153,7 +1197,7 @@ async function planGo() {
 }
 $("#plan-go").onclick = planGo;
 $("#plan-close").onclick = () => $("#plan-box").classList.add("hidden");
-$$("#plan-minted, #plan-forced").forEach(c => c.addEventListener("change", planGo));
+$$("#plan-minted, #plan-forced").forEach(c => c.addEventListener("change", () => { sendPrefs(); planGo(); }));
 $("#board-go").onclick = boardCheck;
 $("#board-load").onclick = boardLoad;
 $("#board-in").addEventListener("input", save);

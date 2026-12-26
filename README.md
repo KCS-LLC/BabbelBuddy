@@ -88,7 +88,7 @@ services:
       MAGIC_WAND: "1"
 ```
 
-Then put a long random token in `state/board_token.txt` and give the same token to Magic Wand, and run `docker compose up -d`. Magic Wand sends `POST /api/board` with `Authorization: Bearer <token>`, and the top bar gets a **Live from Magic Wand** switch (the page fills in each new board and searches again) and a **Load now** button.
+Then put a long random token in `state/board_token.txt` and give the same token to Magic Wand, and run `docker compose up -d`. Magic Wand sends `POST /api/board` with `Authorization: Bearer <token>`, and the top bar gets a **Live from Magic Wand** switch (the page fills in each new board and searches again) and a **Load now** button. The reply to each upload includes `advice` (a title and up to 8 short lines with the top "Best use" plan), worked out with the level's rules from the upload and the page's other choices (saved to `state/prefs.json`). It never shows a mystery answer unless auto-solve is on.
 
 ## How the solver works
 

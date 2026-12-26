@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import time
+from datetime import datetime
 
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 
 import classes
 import game
+import advice
 import planner
 import solver
 from solver import (MIN_LEN, QUESTS, Filters, Lexicon, letters_only, read_tsv, restriction_key_ok,
@@ -24,6 +26,7 @@ GAME_DIR = os.environ.get("GAME_DIR", "/game")
 BLOCK_FILE = os.path.join(STATE_DIR, "blocked.txt")
 BOARD_FILE = os.path.join(STATE_DIR, "board.json")         # the last board Magic Wand sent
 TOKEN_FILE = os.path.join(STATE_DIR, "board_token.txt")    # its upload token; no file = uploads off
+PREFS_FILE = os.path.join(STATE_DIR, "prefs.json")         # the page's choices, for the advice sent to Magic Wand
 # Board uploads from Magic Wand (the owner's own companion tool): off unless MAGIC_WAND=1
 MAGIC_WAND = os.environ.get("MAGIC_WAND", "").strip().lower() in ("1", "true", "yes", "on")
 MAX_RACK = 80
@@ -205,6 +208,7 @@ class PlanReq(SolveReq):
     no_dupes: bool = False   # level rule: the rack never holds two of a letter
     minted: bool = False     # relic: tiles worth 2+ points survive a reroll
     forced: bool = False     # level rule: every word rerolls the rest of the rack
+    can_reroll: bool = True  # False when the player can't afford a reroll
 
 
 @app.post("/api/plan")
@@ -220,7 +224,8 @@ def plan(req: PlanReq):
     rv = letters_only(req.round_vowel)[:1]
     pl = planner.Planner(lex, flt, quest, rv if rv in solver.VOWELS else "", letters_only(req.banned),
                          req.no_dupes, req.minted)
-    return pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0))
+    return pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
+                   can_reroll=req.can_reroll)
 
 
 @app.get("/api/meta")
@@ -298,6 +303,10 @@ class BoardUpload(BaseModel):
     reroll_cost: int = Field(0, ge=0, le=100000)  # ore; 0 = free
     round_vowel: str = Field("", max_length=1)    # one-vowel rule: this wave's vowel
     relics: list[str] = Field([], max_length=50)  # relic ids, e.g. minted, clever, classist
+    resources: dict[str, int] = Field({}, max_length=10)   # wood, ore, crystal on hand
+    wave: int = Field(0, ge=0, le=1000)
+    wave_total: int = Field(0, ge=0, le=1000)
+    phase: str = Field("", max_length=20)          # prep or combat
     rack: str = Field("", max_length=200)
     level: str = Field("", max_length=100)
     quest: str = Field("", max_length=400)
@@ -330,13 +339,65 @@ def put_board(board: BoardUpload, authorization: str = Header("")):
     if any(len(s) > 400 for s in board.quests + board.restrictions):
         raise HTTPException(422, "quest or restriction text too long")
     data = board.model_dump()
-    data["received_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    tmp = BOARD_FILE + ".tmp"
+    # milliseconds, so two uploads in the same second still count as two for the page's Live mode
+    data["received_at"] = datetime.now().astimezone().isoformat(timespec="milliseconds")
+    write_json(BOARD_FILE, data)
+    out = {"ok": True, "received_at": data["received_at"],
+           "buildings": len(board.towers) + len(board.harvesters), "advice": None}
+    try:   # the top "Best use" plan, for Magic Wand to show; never fails the upload
+        prefs = read_json(PREFS_FILE)
+        out["advice"] = advice.build(get_lex(prefs.get("dict") if prefs.get("dict") in DICT_IDS else
+                                             ("game" if GAME_FILE else DEFAULT_DICT)),
+                                     make_filters, data, prefs, time_limit=5.0)
+    except Exception as e:   # noqa: BLE001
+        print("advice failed:", repr(e), flush=True)
+    return out
+
+
+def write_json(path: str, data) -> None:
+    tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
-    os.replace(tmp, BOARD_FILE)
-    return {"ok": True, "received_at": data["received_at"],
-            "buildings": len(board.towers) + len(board.harvesters)}
+    os.replace(tmp, path)
+
+
+def read_json(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+class Prefs(BaseModel):
+    """The page's own choices, used for the advice sent back to Magic Wand."""
+    dict: str = Field("", max_length=20)
+    quest: str = Field("", max_length=30)
+    pos: str = Field("", max_length=10)
+    prefer: str = Field("", max_length=10)
+    effects: str = Field("", max_length=800)
+    harv: str = Field("", max_length=100)
+    exclude_nouns: bool = False
+    min_len: int = Field(3, ge=3, le=15)
+    max_len: int = Field(15, ge=3, le=15)
+    restrict: str = Field("", max_length=300)
+    need: str = Field("", max_length=5)
+    tinit: str = Field("", max_length=26)
+    tlen: str = Field("", max_length=40)
+    mlen: str = Field("", max_length=40)
+    minted: bool = False
+    mystery_def: str = Field("", max_length=600)
+    mystery_guess: str = Field("", max_length=15)
+    mystery_auto: bool = False
+
+
+@app.post("/api/prefs")
+def put_prefs(prefs: Prefs):
+    if not MAGIC_WAND:
+        raise HTTPException(404, "Not Found")
+    write_json(PREFS_FILE, prefs.model_dump())
+    return {"ok": True}
 
 
 @app.get("/api/board")
