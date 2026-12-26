@@ -88,7 +88,7 @@ services:
       MAGIC_WAND: "1"
 ```
 
-Then put a long random token in `state/board_token.txt` and give the same token to Magic Wand, and run `docker compose up -d`. Magic Wand sends `POST /api/board` with `Authorization: Bearer <token>`, and the Board panel gets a "Load from Magic Wand" button.
+Then put a long random token in `state/board_token.txt` and give the same token to Magic Wand, and run `docker compose up -d`. Magic Wand sends `POST /api/board` with `Authorization: Bearer <token>`, and the top bar gets a **Live from Magic Wand** switch (the page fills in each new board and searches again) and a **Load now** button.
 
 ## How the solver works
 

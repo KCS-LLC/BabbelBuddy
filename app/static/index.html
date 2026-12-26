@@ -17,30 +17,16 @@
     <button class="tab active" data-tab="solve">Solver</button>
     <button class="tab" data-tab="find">Word finder</button>
   </nav>
+  <div id="wand" class="wand hidden">
+    <label class="chip live" title="Fill in the rack, rules, quests and buildings whenever Magic Wand sends a new board, then search again"><input type="checkbox" id="wand-live"> Live from Magic Wand</label>
+    <button id="board-load" title="Load the last board Magic Wand sent">Load now</button>
+    <span id="wand-status" class="hint"></span>
+  </div>
 </header>
 
-<main>
-  <section class="panel inputs">
-    <label class="rack-label" for="letters">Your letters</label>
-    <div class="rack-row">
-      <input id="letters" autocomplete="off" autocapitalize="characters" spellcheck="false"
-             placeholder="e.g. AEINRSTLDOGU…" maxlength="120">
-      <button id="go" class="primary">Solve</button>
-      <button id="plan-go" title="Which words to play now, which tiles to keep, then one free reroll">Best use</button>
-      <button id="clear" title="Clear letters, pinned words, must-use letters and results">Clear</button>
-    </div>
-    <div id="rack-tiles" class="tiles small"></div>
-    <div id="plan-box" class="plan-box hidden">
-      <div class="plan-opts">
-        <b>Best use of letters</b>
-        <label class="chip" title="Relic: tiles worth 2+ points aren't rerolled"><input type="checkbox" id="plan-minted"> minted relic</label>
-        <label class="chip" title="Level rule: every word you make rerolls the rest of your rack"><input type="checkbox" id="plan-forced"> every word rerolls the rest</label>
-        <label class="chip" title="Tiles already in the active word: a reroll keeps them">staged <input id="plan-staged" class="need-in" maxlength="15" spellcheck="false"></label>
-        <button id="plan-close" class="link">close</button>
-      </div>
-      <div id="plan-out"></div>
-    </div>
-
+<main class="layout">
+  <aside class="panel inputs col-left">
+    <div id="active-summary" class="active-summary hint"></div>
     <div class="grid">
       <div class="field">
         <span class="lbl">Word type <button id="reset-filters" class="link">reset all filters</button></span>
@@ -136,7 +122,7 @@
           <label class="chip" title="Level rule: each new tower needs a unique word length. Lengths already used, e.g. 3,5">tower lengths used <input id="tlen" class="need-in wide" maxlength="30" placeholder="-" autocomplete="off"></label>
           <label class="chip" title="Level rule: each new modifier needs a unique word length. Lengths already used, e.g. 4,6">modifier lengths used <input id="mlen" class="need-in wide" maxlength="30" placeholder="-" autocomplete="off"></label>
         </div>
-        <small class="hint">Every word must meet all the ticked rules; words that don't are hidden. "Load from Magic Wand" sets these from the level's rules.</small>
+        <small class="hint">Every word must meet all the ticked rules; words that don't are hidden. Magic Wand sets these from the level's rules.</small>
       </div>
       <div class="field">
         <span class="lbl">Length</span>
@@ -202,40 +188,30 @@
         </div>
       </div>
     </details>
-    <details class="tools" id="board-tools">
-      <summary>Board: secret classes · fully modded · triple-class</summary>
-      <div class="board-grid">
-        <div class="board-lists">
-        <textarea id="board-in" rows="6" spellcheck="false" placeholder="One building per line: WORD: MODIFIER, MODIFIER&#10;(* in front = a starting building)&#10;*FORT: IS&#10;CAT: IN&#10;OGRE"></textarea>
-          <textarea id="board-held" rows="3" spellcheck="false" title="Words you hold but haven't placed. Buildings count toward 3 of a kind and meta words once placed; held modifiers are suggested without needing rack letters." placeholder="In hand, not placed (one per line, * = starting):&#10;SUR&#10;MUNCHY"></textarea>
-        </div>
-        <div class="board-opts">
-          <label class="chip">modifier slots <select id="board-slots"><option value="2" selected>2</option><option value="3">3</option><option value="1">1</option></select></label>
-          <label class="chip" title="The classist relic lowers every class threshold to 2/3"><input type="checkbox" id="board-classist"> classist relic</label>
-          <label class="chip" title="Suggest modifiers your rack can spell"><input type="checkbox" id="board-suggest" checked> suggest from rack</label>
-          <label class="chip" title="Level rule: towers can hold only 1 modifier"><input type="checkbox" id="rule-t1"> towers: 1 modifier</label>
-          <label class="chip" title="Level rule: starting towers (marked * in the list) can only hold one modifier"><input type="checkbox" id="rule-start1"> starting towers: 1 modifier</label>
-          <label class="chip" title="Level rule: each new modifier needs a unique word length"><input type="checkbox" id="rule-mlen"> unique modifier lengths</label>
-          <label class="chip" title="Level rules: your towers/buildings have 1 base damage, range or HP">1 base: <input type="checkbox" data-base1="damage">dmg <input type="checkbox" data-base1="range">range <input type="checkbox" data-base1="hp">HP</label>
-          <button id="board-go">Check classes</button>
-          <button id="board-load" class="hidden" title="Load the last board Magic Wand sent">Load from Magic Wand</button>
-        </div>
+  </aside>
+
+  <section class="col-mid">
+    <div class="panel rack-panel">
+    <label class="rack-label" for="letters">Your letters</label>
+    <div class="rack-row">
+      <input id="letters" autocomplete="off" autocapitalize="characters" spellcheck="false"
+             placeholder="e.g. AEINRSTLDOGU…" maxlength="120">
+      <button id="go" class="primary">Solve</button>
+      <button id="plan-go" title="Which words to play now, which tiles to keep, then one free reroll">Best use</button>
+      <button id="clear" title="Clear letters, pinned words, must-use letters and results">Clear</button>
+    </div>
+    <div id="rack-tiles" class="tiles small"></div>
+    </div>
+    <div id="plan-box" class="panel plan-box hidden">
+      <div class="plan-opts">
+        <b>Best use of letters</b>
+        <label class="chip" title="Relic: tiles worth 2+ points aren't rerolled"><input type="checkbox" id="plan-minted"> minted relic</label>
+        <label class="chip" title="Level rule: every word you make rerolls the rest of your rack"><input type="checkbox" id="plan-forced"> every word rerolls the rest</label>
+        <label class="chip" title="Tiles already in the active word: a reroll keeps them">staged <input id="plan-staged" class="need-in" maxlength="15" spellcheck="false"></label>
+        <button id="plan-close" class="link">close</button>
       </div>
-      <small class="hint">Classes are computed from the game data: base word plus modifiers. Talents, mastery, relics (except classist) and meta-word bonuses aren't counted, so a "close" class may already be met in game. Click a suggestion to add it to that building.</small>
-      <div id="board-out"></div>
-    </details>
-    <details class="tools" id="meta-tools">
-      <summary>Meta word helper: buildings in a line whose initials spell a word</summary>
-      <div class="inline meta-in">
-        <input id="meta-line" class="letters-in" placeholder="line so far, e.g. F?RMA" autocomplete="off" maxlength="15">
-        <select id="meta-min" title="Minimum word length">
-          <option value="8" selected>8+ letters</option><option value="6">6+</option><option value="9">9+</option><option value="10">10+</option>
-        </select>
-      </div>
-      <small class="hint">Type the first letters of the buildings already in the line, in order (left to right or top to bottom), with <b>?</b> for an empty spot. The list shows words that fit, fewest missing letters first. Click one to look for words starting with the letters it still needs.</small>
-      <div id="meta-out"></div>
-    </details>
-  </section>
+      <div id="plan-out"></div>
+    </div>
 
   <section id="solve-out" class="panel out">
     <div class="out-head">
@@ -270,6 +246,42 @@
     </div>
     <div id="words"></div>
   </section>
+  </section>
+
+  <aside class="col-right">
+    <section class="panel tools side" id="board-tools">
+      <h2>Board <small>secret classes · fully modded · triple-class</small></h2>
+      <div class="board-grid">
+        <div class="board-lists">
+        <textarea id="board-in" rows="6" spellcheck="false" placeholder="One building per line: WORD: MODIFIER, MODIFIER&#10;(* in front = a starting building)&#10;*FORT: IS&#10;CAT: IN&#10;OGRE"></textarea>
+          <textarea id="board-held" rows="3" spellcheck="false" title="Words you hold but haven't placed. Buildings count toward 3 of a kind and meta words once placed; held modifiers are suggested without needing rack letters." placeholder="In hand, not placed (one per line, * = starting):&#10;SUR&#10;MUNCHY"></textarea>
+        </div>
+        <div class="board-opts">
+          <label class="chip">modifier slots <select id="board-slots"><option value="2" selected>2</option><option value="3">3</option><option value="1">1</option></select></label>
+          <label class="chip" title="The classist relic lowers every class threshold to 2/3"><input type="checkbox" id="board-classist"> classist relic</label>
+          <label class="chip" title="Suggest modifiers your rack can spell"><input type="checkbox" id="board-suggest" checked> suggest from rack</label>
+          <label class="chip" title="Level rule: towers can hold only 1 modifier"><input type="checkbox" id="rule-t1"> towers: 1 modifier</label>
+          <label class="chip" title="Level rule: starting towers (marked * in the list) can only hold one modifier"><input type="checkbox" id="rule-start1"> starting towers: 1 modifier</label>
+          <label class="chip" title="Level rule: each new modifier needs a unique word length"><input type="checkbox" id="rule-mlen"> unique modifier lengths</label>
+          <label class="chip" title="Level rules: your towers/buildings have 1 base damage, range or HP">1 base: <input type="checkbox" data-base1="damage">dmg <input type="checkbox" data-base1="range">range <input type="checkbox" data-base1="hp">HP</label>
+          <button id="board-go">Check classes</button>
+        </div>
+      </div>
+      <small class="hint">Classes are computed from the game data: base word plus modifiers. Talents, mastery, relics (except classist) and meta-word bonuses aren't counted, so a "close" class may already be met in game. Click a suggestion to add it to that building.</small>
+      <div id="board-out"></div>
+    </section>
+    <section class="panel tools side" id="meta-tools">
+      <h2>Meta word <small>buildings in a line whose initials spell a word</small></h2>
+      <div class="inline meta-in">
+        <input id="meta-line" class="letters-in" placeholder="line so far, e.g. F?RMA" autocomplete="off" maxlength="15">
+        <select id="meta-min" title="Minimum word length">
+          <option value="8" selected>8+ letters</option><option value="6">6+</option><option value="9">9+</option><option value="10">10+</option>
+        </select>
+      </div>
+      <small class="hint">Type the first letters of the buildings already in the line, in order (left to right or top to bottom), with <b>?</b> for an empty spot. The list shows words that fit, fewest missing letters first. Click one to look for words starting with the letters it still needs.</small>
+      <div id="meta-out"></div>
+    </section>
+  </aside>
 </main>
 
 <div id="pop" class="pop hidden"></div>

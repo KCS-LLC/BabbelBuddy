@@ -30,6 +30,32 @@ function save() {
              exclude_nouns: $("#exclude_nouns").checked};
   FIELDS.forEach(f => { if ($("#" + f)) s[f] = $("#" + f).value; });   // (game-only fields may be absent)
   localStorage.setItem("babble", JSON.stringify(s));
+  renderSummary();
+}
+// the filters in force, as a line of pills at the top of the sidebar
+function renderSummary() {
+  const box = $("#active-summary");
+  if (!box) return;
+  const items = [];
+  const q = activeQuest();
+  if (q) items.push(["q", "★ " + questLabel()]);
+  $$("[data-restrict]:checked").forEach(c => items.push(["", c.closest("label").textContent.trim()]));
+  if ($("#minpt").value) items.push(["", `letter worth ${$("#minpt").value}+`]);
+  if (+$("#sumpts").value > 0) items.push(["", `${$("#sumpts").value}+ points`]);
+  if (clean($("#need").value)) items.push(["", `has ${clean($("#need").value)}`]);
+  const lo = +$("#min_len").value || 3, hi = +$("#max_len").value || 15;
+  if (lo !== 3 || hi !== 15) items.push(["", hi === 15 ? `${lo}+ letters` : `${lo}–${hi} letters`]);
+  if (isGame()) {
+    for (const [k, v] of Object.entries(kinds))
+      if (v !== "allow") items.push(["", (v === "prefer" ? "★ " : "✕ ") + ($(`.kind[data-kind="${k}"]`)?.textContent.replace(/^[✓★✕]\s*/, "") || k)]);
+    $$("[data-harv]:checked").forEach(c => items.push(["", "harvester: " + c.closest("label").textContent.trim()]));
+    if (effects.size) items.push(["", `${effects.size} modifier effect${effects.size > 1 ? "s" : ""}`]);
+    if (clean($("#tinit").value)) items.push(["", `towers not ${clean($("#tinit").value)}…`]);
+    if ($("#tlen").value.trim()) items.push(["", `tower lengths used ${$("#tlen").value}`]);
+    if ($("#mlen").value.trim()) items.push(["", `modifier lengths used ${$("#mlen").value}`]);
+  }
+  box.replaceChildren(...(items.length ? [el("b", null, "Active:")] : []),
+                      ...items.map(([c, t]) => el("span", c || null, t)));
 }
 function load() {
   let s; try { s = JSON.parse(localStorage.getItem("babble") || "{}"); } catch { s = {}; }
@@ -717,7 +743,7 @@ async function loadDicts() {
   else $("#quest-cursed").remove();
   // the Board panel needs the game's stats; loading from Magic Wand needs MAGIC_WAND=1
   if (!DICTS.some(d => d.game)) $("#board-tools").remove();
-  else if (r.magic_wand) $("#board-load").classList.remove("hidden");
+  else if (r.magic_wand) $("#wand").classList.remove("hidden");
   // "3 of a kind" needs unit types, so the game's list
   if (DICTS.some(d => d.game)) $("#quest-kind3").hidden = false;
   else $("#quest-kind3").remove();
@@ -782,6 +808,11 @@ $("#block-word").addEventListener("keydown", e => { if (e.key === "Enter") $("#b
   load();
   if (!$("#dict").value) { $("#dict").value = defaultDict; syncDictMode(); }   // saved list no longer exists
   renderBlocked((await (await fetch("/api/blocked")).json()).words);
+  renderSummary();
+  if (!$("#wand").classList.contains("hidden")) {
+    $("#wand-live").checked = localStorage.getItem("babble-live") === "1";
+    wandPoll();
+  }
 })();
 
 // ---------- meta word helper ----------
@@ -1004,9 +1035,36 @@ function applyLevelRules(rules, board) {
   save();
   return res;
 }
-async function boardLoad() {
-  let d;
-  try { d = await (await fetch("/api/board")).json(); } catch { d = null; }
+// Live: check for a new board every few seconds and load it when it arrives
+const WAND_EVERY = 3000;
+let wandTimer = null, wandSeen = localStorage.getItem("babble-seen") || "";
+function wandStatus(d, fresh) {
+  const s = $("#wand-status");
+  if (!d || !d.received_at) { s.textContent = "No board from Magic Wand yet."; return; }
+  const t = new Date(d.received_at);
+  const when = isNaN(t) ? d.received_at : t.toLocaleTimeString();
+  s.textContent = `${d.level ? `Level ${d.level} · ` : ""}board from ${when}` +
+    (d.received_at !== wandSeen ? " · new, not loaded" : "");
+  s.classList.toggle("fresh", !!fresh);
+  if (fresh) setTimeout(() => s.classList.remove("fresh"), 4000);
+}
+async function wandPoll() {
+  clearTimeout(wandTimer);
+  let d = null;
+  try { d = await (await fetch("/api/board", {cache: "no-store"})).json(); } catch { /* server busy or restarting */ }
+  if (d && d.received_at && d.received_at !== wandSeen && $("#wand-live").checked) await boardLoad(d);
+  else wandStatus(d, false);
+  wandTimer = setTimeout(wandPoll, WAND_EVERY);
+}
+$("#wand-live").addEventListener("change", e => {
+  localStorage.setItem("babble-live", e.target.checked ? "1" : "0");
+  wandPoll();
+});
+async function boardLoad(given) {
+  let d = given instanceof Event ? null : given;
+  if (!d) try { d = await (await fetch("/api/board", {cache: "no-store"})).json(); } catch { d = null; }
+  if (d?.received_at) { wandSeen = d.received_at; localStorage.setItem("babble-seen", wandSeen); }
+  wandStatus(d, true);
   if (!d || !(d.towers || d.harvesters)) { $("#board-out").replaceChildren(el("div", "hint", "Magic Wand hasn't sent a board yet.")); return; }
   writeBoard([...(d.towers || []), ...(d.harvesters || [])].map(b => ({word: clean(b.word), modifiers: (b.modifiers || []).map(clean).filter(Boolean), starting: !!b.starting})));
   $("#board-held").value = (d.inventory || []).map(h => (h.starting ? "*" : "") + clean(h.word)).filter(t => clean(t)).join("\n");
@@ -1045,7 +1103,10 @@ async function boardLoad() {
   notes.push(el("div", "hint", `From Magic Wand${d.level ? ` (level ${d.level})` : ""}, ${d.received_at || ""}${qs.length ? ` · quests: ${[...new Set(qs)].join(" · ")}` : ""}` +
     (d.rack ? "" : " · rack empty (mid-wave), so your letters were kept")));
   out.prepend(...notes.reverse());
-  if (clean($("#letters").value)) go();   // re-run the word search with the level's rules
+  if (clean($("#letters").value)) {   // re-run the searches with the level's rules
+    go();
+    if (!$("#plan-box").classList.contains("hidden")) planGo();
+  }
 }
 // ---------- best use of letters ----------
 let planSeq = 0;
