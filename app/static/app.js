@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-slots", "tinit", "tlen", "mlen", "mystery-guess"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
@@ -799,17 +799,26 @@ async function metaSearch() {
   out.replaceChildren(el("div", "hint", d.total
     ? `${d.total} words fit${d.total > d.words.length ? `, showing ${d.words.length}` : ""}. Grey letters are already in the line.`
     : "No word fits this line."));
+  // letters a held building could supply (its initial), as a multiset
+  const heldInit = parseHeld().map(h => h.word[0]);
+  const cover = need => { const pool = [...heldInit]; let rest = "";
+    for (const c of need) { const k = pool.indexOf(c); if (k >= 0) pool.splice(k, 1); else rest += c; }
+    return rest; };
+  const rows = d.words.map(r => ({...r, rest: cover(r.need)}));
+  if (heldInit.length) rows.sort((a, b) => a.rest.length - b.rest.length);   // stable: keeps the server order
   const list = el("div", "meta-list");
-  for (const r of d.words) {
+  for (const r of rows) {
     const b = el("button", "meta-word");
-    b.title = `Still needed: ${[...r.need].join(" ")}. Click to find words starting with these letters.`;
+    const inHand = r.need.length - r.rest.length;
+    b.title = `Still needed: ${[...r.need].join(" ")}` + (inHand ? ` (${inHand} from buildings in hand)` : "") +
+      ". Click to find words starting with the rest.";
     const word = el("span", "mw");
     [...r.w].forEach((c, i) => {
       const placed = i >= r.at && i < r.at + d.line.length && d.line[i - r.at] !== "?";
       word.append(el("span", placed ? "placed" : "needed", c));
     });
-    b.append(word, el("small", null, ` +${r.n}`));
-    b.onclick = () => useMeta(r.need);
+    b.append(word, el("small", null, ` +${r.n}` + (inHand ? ` (${inHand} in hand)` : "")));
+    b.onclick = () => useMeta(r.rest || r.need);
     list.append(b);
   }
   out.append(list);
@@ -837,6 +846,11 @@ function parseBoard() {
             starting: w.trim().startsWith("*")};
   }).filter(b => b.word);
 }
+// held, not placed: one word per line, * = starting
+function parseHeld() {
+  return $("#board-held").value.split(/[\n,]+/).map(t => ({word: clean(t), starting: t.trim().startsWith("*")}))
+    .filter(h => h.word);
+}
 function writeBoard(list) {
   $("#board-in").value = list.map(b => (b.starting ? "*" : "") + b.word +
     (b.modifiers.length ? ": " + b.modifiers.join(", ") : "")).join("\n");
@@ -848,10 +862,11 @@ let boardSeq = 0;
 async function boardCheck() {
   const out = $("#board-out");
   const buildings = parseBoard();
-  if (!buildings.length) { out.replaceChildren(el("div", "hint", "Add some buildings first.")); return; }
+  if (!buildings.length && !$("#board-held").value.trim()) { out.replaceChildren(el("div", "hint", "Add some buildings first.")); return; }
   const seq = ++boardSeq;
   out.replaceChildren(el("div", "hint", "Checking…"));
-  const body = {buildings, rack: $("#board-suggest").checked ? clean($("#letters").value) : "",
+  const held = parseHeld();
+  const body = {buildings, held, rack: $("#board-suggest").checked ? clean($("#letters").value) : "",
                 classist: $("#board-classist").checked, slots: +$("#board-slots").value,
                 tower_slots: $("#rule-t1").checked ? 1 : 0, starting_one_mod: $("#rule-start1").checked,
                 base1: $$("[data-base1]:checked").map(c => c.dataset.base1),
@@ -871,14 +886,33 @@ async function boardCheck() {
              " · ",
              el("span", d.triple_class.length ? "ok" : null,
                 `Triple-class: ${d.triple_class.length ? d.triple_class.join(", ") : "none yet"}`));
+  if (d.triple_class_held?.length) sum.append(" ", el("span", "ok", `(in hand: ${d.triple_class_held.join(", ")} once placed)`));
   out.append(sum);
-  d.buildings.forEach((b, i) => out.append(buildingCard(b, i)));
+  const k3 = (d.kind3 || []).filter(k => k.placed + k.held >= 2 || (k.held && k.rack_ok));
+  if (k3.length) {
+    const kl = el("div", "board-sum");
+    kl.append("3 of a kind (needs 3 placed): ");
+    k3.slice(0, 5).forEach(k => kl.append(el("span", k.placed >= 3 ? "cls met" : k.rack_ok ? "cls gain" : "cls",
+      `${k.word} ${k.placed} placed + ${k.held} in hand` + (k.spell ? ` + spell ${k.spell}${k.rack_ok ? " ✓" : " (rack can't)"}` : ""))));
+    out.append(kl);
+  }
+  const tinit = clean($("#tinit").value), tlen = new Set(($("#tlen").value.match(/\d+/g) || []).map(Number));
+  let pi = 0;
+  d.buildings.forEach(b => {
+    if (b.held && b.kind === "T") {   // the uniqueness rules apply when it gets built
+      if (tinit.includes(b.word[0])) b.blocked = `can't place: a tower already starts with ${b.word[0]}`;
+      else if (tlen.has(b.word.length)) b.blocked = `can't place: a tower already has ${b.word.length} letters`;
+    }
+    out.append(buildingCard(b, b.held ? -1 : pi++));
+  });
 }
 function buildingCard(b, i) {
   const card = el("div", "bcard");
   const head = el("div", "bhead");
   head.append(el("b", null, b.word), el("span", "pos k" + (b.kind || "x"), KIND_BADGE[b.kind] || "?"));
   if (b.starting) head.append(el("small", "hint", "starting"));
+  if (b.held) head.append(el("small", "hint ok", "in hand"));
+  if (b.blocked) head.append(el("small", "hint warn", b.blocked));
   for (const m of b.modifiers || []) head.append(el("span", m.ok ? "bmod" : "bmod bad", m.word + (m.ok ? "" : " ✗")));
   if (b.free_slots != null) head.append(el("small", "hint", ` ${b.free_slots} free slot${b.free_slots === 1 ? "" : "s"}`));
   card.append(head);
@@ -902,12 +936,13 @@ function buildingCard(b, i) {
   }
   if (b.suggestions?.length) {
     const sl = el("div", "bsug");
-    sl.append("From your rack: ");
+    sl.append(b.held ? "Once placed: " : "From your rack / hand: ");
     b.suggestions.forEach(s => {
       const btn = el("button", "sug" + (s.new.length ? " gain" : ""));
       const names = s.new.map(id => b.classes.find(c => c.id === id)?.label || id);
-      btn.textContent = s.mods.join(" + ") + (names.length ? ` → ${names.join(", ")}` : "");
+      btn.textContent = s.mods.map(m => s.held?.includes(m) ? m + " (held)" : m).join(" + ") + (names.length ? ` → ${names.join(", ")}` : "");
       btn.title = `Classes with this: ${s.met.length}. Click to add to ${b.word}.`;
+      if (i < 0) btn.disabled = true;
       btn.onclick = () => {
         const list = parseBoard();
         if (list[i]) { list[i].modifiers.push(...s.mods); writeBoard(list); boardCheck(); }
@@ -971,6 +1006,7 @@ async function boardLoad() {
   try { d = await (await fetch("/api/board")).json(); } catch { d = null; }
   if (!d || !(d.towers || d.harvesters)) { $("#board-out").replaceChildren(el("div", "hint", "Magic Wand hasn't sent a board yet.")); return; }
   writeBoard([...(d.towers || []), ...(d.harvesters || [])].map(b => ({word: clean(b.word), modifiers: (b.modifiers || []).map(clean).filter(Boolean), starting: !!b.starting})));
+  $("#board-held").value = (d.inventory || []).map(h => (h.starting ? "*" : "") + clean(h.word)).filter(t => clean(t)).join("\n");
   if (d.rack) { $("#letters").value = clean(d.rack); renderRack(); save(); }
   const rules = applyLevelRules(d.restrictions || [], d);
   // an open mystery-word quest (the major one if several); a new definition clears the old guess
@@ -994,6 +1030,7 @@ async function boardLoad() {
 $("#board-go").onclick = boardCheck;
 $("#board-load").onclick = boardLoad;
 $("#board-in").addEventListener("input", save);
+$("#board-held").addEventListener("input", save);
 $("#board-slots").addEventListener("change", () => { save(); boardCheck(); });
 $$("#board-classist, #rule-t1, #rule-start1, #rule-mlen, [data-base1]").forEach(c => c.addEventListener("change", boardCheck));
 $("#meta-min").addEventListener("change", metaSearch);

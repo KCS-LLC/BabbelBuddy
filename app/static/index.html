@@ -194,7 +194,10 @@
     <details class="tools" id="board-tools">
       <summary>Board: secret classes · fully modded · triple-class</summary>
       <div class="board-grid">
+        <div class="board-lists">
         <textarea id="board-in" rows="6" spellcheck="false" placeholder="One building per line: WORD: MODIFIER, MODIFIER&#10;(* in front = a starting building)&#10;*FORT: IS&#10;CAT: IN&#10;OGRE"></textarea>
+          <textarea id="board-held" rows="3" spellcheck="false" title="Words you hold but haven't placed. Buildings count toward 3 of a kind and meta words once placed; held modifiers are suggested without needing rack letters." placeholder="In hand, not placed (one per line, * = starting):&#10;SUR&#10;MUNCHY"></textarea>
+        </div>
         <div class="board-opts">
           <label class="chip">modifier slots <select id="board-slots"><option value="2" selected>2</option><option value="3">3</option><option value="1">1</option></select></label>
           <label class="chip" title="The classist relic lowers every class threshold to 2/3"><input type="checkbox" id="board-classist"> classist relic</label>

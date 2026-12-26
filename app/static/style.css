@@ -140,6 +140,7 @@ button.link { background: none; border: none; padding: 0 0 0 .5rem; color: var(-
 .board-grid { display: grid; grid-template-columns: 1fr auto; gap: .6rem; margin: .4rem 0; }
 .board-grid textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; text-transform: uppercase;
   background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: .4rem; }
+.board-lists { display: flex; flex-direction: column; gap: .4rem; }
 .board-opts { display: flex; flex-direction: column; gap: .35rem; align-items: flex-start; }
 .board-sum { margin: .5rem 0; font-weight: 600; }
 .hint.ok { color: var(--accent); }

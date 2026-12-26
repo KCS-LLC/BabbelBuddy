@@ -257,8 +257,16 @@ class Mystery(BaseModel):
     major: bool = False
 
 
+class Held(BaseModel):
+    """A word the player holds but hasn't placed (a building, or a modifier to attach)."""
+    word: str = Field("", max_length=40)
+    kind: str = Field("", max_length=30)   # TOWER, HARVESTER, MODIFIER_ACTION, MODIFIER_QUALITY
+    starting: bool = False
+
+
 class BoardUpload(BaseModel):
     mystery: list[Mystery] = Field([], max_length=10)   # open mystery-word quests
+    inventory: list[Held] = Field([], max_length=200)   # held, not placed
     rack: str = Field("", max_length=200)
     level: str = Field("", max_length=100)
     quest: str = Field("", max_length=400)
@@ -314,6 +322,7 @@ def get_board():
 
 class EvalReq(BaseModel):
     buildings: list[Building] = Field([], max_length=200)
+    held: list[Held] = Field([], max_length=200)   # inventory: buildings to place, modifiers to attach
     rack: str = ""                 # for modifier suggestions
     classist: bool = False         # the relic that lowers every threshold to 2/3
     slots: int = Field(2, ge=1, le=3)   # modifier slots per building
@@ -345,18 +354,33 @@ def eval_board(req: EvalReq):
     lex = get_lex("game")
     stats = lambda w: json.loads(lex.units[w]) if w in lex.units else None
     rack = letters_only(req.rack)[:MAX_RACK]
-    mods_avail: list[tuple[str, dict]] = []
-    if req.suggest and rack:
-        flt = make_filters(MIN_LEN, 15, "AQ", False, restrict=req.restrict, need=req.need, mlen=req.mlen)
-        found = lex.find_words(rack, flt, limit=4000)["words"]
-        mods_avail = [(r["w"], stats(r["w"])) for r in found if r["w"] in lex.units]
+    mods_avail: list[tuple[str, dict, bool]] = []   # (word, stats, held)
+    held_mods: dict[str, int] = {}   # held modifier -> copies (attached without spelling it)
+    held_builds: list[Building] = []
+    for h in req.held:
+        hw = letters_only(h.word)
+        hk = lex.pos_of.get(hw, "")
+        if hw not in lex.units:
+            continue
+        if hk in ("A", "Q"):
+            held_mods[hw] = held_mods.get(hw, 0) + 1
+        elif hk in ("T", "H"):
+            held_builds.append(Building(word=hw, starting=h.starting))
+    if req.suggest:
+        used_lens = {int(x) for x in re.findall(r"\d+", req.mlen)}
+        mods_avail = [(w, stats(w), True) for w in held_mods if len(w) not in used_lens]
+        if rack:
+            flt = make_filters(MIN_LEN, 15, "AQ", False, restrict=req.restrict, need=req.need, mlen=req.mlen)
+            found = lex.find_words(rack, flt, limit=4000)["words"]
+            mods_avail += [(r["w"], stats(r["w"]), False) for r in found
+                           if r["w"] in lex.units and r["w"] not in held_mods]
     out = []
-    for b in req.buildings:
+    for b, is_held in [(b, False) for b in req.buildings] + [(b, True) for b in held_builds]:
         w = letters_only(b.word)
         if not w:
             continue
         unit, kind = stats(w), lex.pos_of.get(w, "")
-        row = {"word": w, "kind": kind, "modifiers": [], "error": ""}
+        row = {"word": w, "kind": kind, "modifiers": [], "error": "", "held": is_held}
         if not unit:
             row["error"] = "not in the game's word list"
             out.append(row)
@@ -389,15 +413,32 @@ def eval_board(req: EvalReq):
         free = slots - len(mods)
         row["free_slots"] = max(0, free)
         if free > 0 and mods_avail:
-            row["suggestions"] = suggest(evf, mods, mods_avail, rack, set(ev["met"]), free, req.unique_mod_len)
+            row["suggestions"] = suggest(evf, mods, mods_avail, rack, set(ev["met"]), free,
+                                         req.unique_mod_len, held_mods)
         out.append(row)
-    modded = sum(1 for r in out if sum(m["ok"] for m in r.get("modifiers", [])) >= 2)
+    placed = [r for r in out if not r["held"]]
+    modded = sum(1 for r in placed if sum(m["ok"] for m in r.get("modifiers", [])) >= 2)
+    # "3 of a kind" needs three placed copies: copies on the board + in hand, and whether the
+    # rack can spell the rest
+    copies: dict[str, list[int]] = {}
+    for r in out:
+        if r["kind"] in ("T", "H") and not r["error"]:
+            copies.setdefault(r["word"], [0, 0])[1 if r["held"] else 0] += 1
+    rc = solver.counts_of(rack)
+    kind3 = []
+    for w, (on, inh) in copies.items():
+        need = max(0, 3 - on - inh)
+        kind3.append({"word": w, "placed": on, "held": inh, "spell": need,
+                      "rack_ok": bool((solver.counts_of(w) * need <= rc).all())})
+    kind3.sort(key=lambda k: (not k["rack_ok"], k["spell"], -k["placed"], k["word"]))
     return {"buildings": out, "fully_modded": {"have": modded, "need": 4},
-            "triple_class": [r["word"] for r in out if len(r.get("met", [])) >= 3]}
+            "triple_class": [r["word"] for r in placed if len(r.get("met", [])) >= 3],
+            "triple_class_held": [r["word"] for r in out if r["held"] and len(r.get("met", [])) >= 3],
+            "kind3": kind3[:10]}
 
 
-def suggest(evf, mods: list[dict], avail: list[tuple[str, dict]], rack: str,
-            met: set, free: int, unique_len: bool) -> list[dict]:
+def suggest(evf, mods: list[dict], avail: list[tuple[str, dict, bool]], rack: str,
+            met: set, free: int, unique_len: bool, held: dict | None = None) -> list[dict]:
     """Modifiers from the rack (one, or two that fit together) ranked by classes met.
     `evf` evaluates the building with a list of modifiers; `unique_len` (a level rule) means two
     new modifiers can't share a word length."""
@@ -406,7 +447,8 @@ def suggest(evf, mods: list[dict], avail: list[tuple[str, dict]], rack: str,
         return (len(ev["met"]), round(sum(near), 3))
 
     singles = []
-    for w, mu in avail:
+    held = held or {}
+    for w, mu, _ in avail:
         ev = evf(mods + [mu])
         singles.append((score(ev), w, mu, ev))
     singles.sort(key=lambda x: (x[0], x[1]), reverse=True)
@@ -417,7 +459,12 @@ def suggest(evf, mods: list[dict], avail: list[tuple[str, dict]], rack: str,
         for i in range(len(top)):
             for j in range(i, len(top)):
                 (_, w1, m1, _), (_, w2, m2, _) = top[i], top[j]
-                if (solver.counts_of(w1 + w2) > rc).any() or (unique_len and len(w1) == len(w2)):
+                if unique_len and len(w1) == len(w2):
+                    continue
+                if w1 == w2 and w1 in held:
+                    if held[w1] < 2:
+                        continue
+                elif (solver.counts_of("".join(x for x in (w1, w2) if x not in held)) > rc).any():
                     continue
                 ev = evf(mods + [m1, m2])
                 picks.append((score(ev), [w1, w2], ev))
@@ -428,7 +475,8 @@ def suggest(evf, mods: list[dict], avail: list[tuple[str, dict]], rack: str,
         if key in seen:
             continue
         seen.add(key)
-        res.append({"mods": ws, "met": ev["met"], "new": [c for c in ev["met"] if c not in met]})
+        res.append({"mods": ws, "met": ev["met"], "new": [c for c in ev["met"] if c not in met],
+                    "held": [x for x in ws if x in held]})
         if len(res) == 8:
             break
     return res
