@@ -35,8 +35,11 @@ CLASSIST = 2 / 3   # the "classist" relic scales every threshold by this
 STATS = ("max_hp", "armor", "damage", "range", "attack_speed", "harvest_amount", "harvest_interval")
 
 
-def totals(unit: dict, kind: str, mods: list[dict]) -> dict[str, float]:
-    """Effective stats and specials of a building: its base unit plus its modifiers' deltas."""
+def totals(unit: dict, kind: str, mods: list[dict], base1: frozenset = frozenset(),
+           default: dict | None = None) -> dict[str, float]:
+    """Effective stats and specials of a building: its base unit plus its modifiers' deltas.
+    `base1` holds "damage", "range" and/or "hp" for level rules like "Your towers have 1 base
+    damage": that base becomes 1 + max(0, word value - the kind's default value)."""
     add: dict[str, float] = {}
     mult: dict[str, float] = {}
     grant: dict[str, float] = {}
@@ -56,10 +59,22 @@ def totals(unit: dict, kind: str, mods: list[dict]) -> dict[str, float]:
         t[sp["name"]] = t.get(sp["name"], 0.0) + float(sp.get("value") or 0)
     for k, v in grant.items():
         t[k] = t.get(k, 0.0) + v
+    default = default or {}
+
+    def rebased(field: str) -> float:   # a "1 base ..." level rule
+        return 1 + max(0.0, float(unit.get(field) or 0) - float(default.get(field) or 0))
+
     damage = float(unit.get("damage") or 0) + (10 if kind == "T" else 0)    # added when the game loads
     rng = float(unit.get("range") or 0) + (1.32 if kind == "T" else 0)
+    health = float(unit.get("health") or 0)
+    if kind == "T" and "damage" in base1:
+        damage = rebased("damage")
+    if kind == "T" and "range" in base1:
+        rng = rebased("range")
+    if "hp" in base1:
+        health = rebased("health")
     interval = float(unit.get("attackInterval") or 0)
-    t["max_hp"] = max(1.0, (float(unit.get("health") or 0) + a("toughness")) * m("toughness"))
+    t["max_hp"] = max(1.0, (health + a("toughness")) * m("toughness"))
     t["armor"] = (float(unit.get("armor") or 0) + a("armor")) * m("armor")
     t["damage"] = (damage + a("damage")) * m("damage")
     t["range"] = (rng + a("range")) * m("range")
@@ -90,9 +105,10 @@ def _check(cid: str, t: dict, kind: str, scale: float) -> dict:
             "progress": round(prog, 3) if kind in kinds else 0.0, "reqs": rows}
 
 
-def evaluate(unit: dict, kind: str, mods: list[dict], classist: bool = False) -> dict:
+def evaluate(unit: dict, kind: str, mods: list[dict], classist: bool = False,
+             base1: frozenset = frozenset(), default: dict | None = None) -> dict:
     """Totals plus every class's status, met classes first, then the closest."""
-    t = totals(unit, kind, mods)
+    t = totals(unit, kind, mods, base1, default)
     scale = CLASSIST if classist else 1.0
     res = {cid: _check(cid, t, kind, scale) for cid in CLASSES}
     if res["heavy_armor"]["met"]:   # heavy armor adds HP, which counts for other classes' max_hp

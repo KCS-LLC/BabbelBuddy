@@ -104,9 +104,19 @@
           <label class="chip" title="Each word must contain at least one letter worth this many points or more">has a letter worth <select id="minpt"><option value="">any</option><option value="2">2+</option><option value="3">3+</option><option value="4">4+</option><option value="5">5+</option><option value="8">8+</option><option value="10">10</option></select> points</label>
           <label class="chip"><input type="checkbox" data-restrict="endcons"> ends with a consonant</label>
           <label class="chip"><input type="checkbox" data-restrict="endvowel"> ends with a vowel</label>
+          <label class="chip"><input type="checkbox" data-restrict="startvowel"> starts with a vowel</label>
+          <label class="chip"><input type="checkbox" data-restrict="startcons"> starts with a consonant</label>
+          <label class="chip"><input type="checkbox" data-restrict="norepeat"> no repeated letter</label>
+          <label class="chip"><input type="checkbox" data-restrict="pts2x2"> two letters worth 2+</label>
+          <label class="chip" title="The word's letter points must add up to at least this">letters total <input id="sumpts" class="need-in" type="number" min="2" max="99" placeholder="?"> + points</label>
           <label class="chip" title="Every word must contain this letter (type up to 3 letters to need all of them)">every word has <input id="need" class="need-in" maxlength="3" placeholder="?" autocomplete="off"></label>
         </div>
-        <small class="hint">Every word must meet all the ticked rules; words that don't are hidden.</small>
+        <div class="chips kinds built-rules">
+          <label class="chip" title="Level rule: towers must all start with different letters. Initials of towers you already have.">towers can't start with <input id="tinit" class="need-in" maxlength="15" placeholder="-" autocomplete="off"></label>
+          <label class="chip" title="Level rule: each new tower needs a unique word length. Lengths already used, e.g. 3,5">tower lengths used <input id="tlen" class="need-in wide" maxlength="30" placeholder="-" autocomplete="off"></label>
+          <label class="chip" title="Level rule: each new modifier needs a unique word length. Lengths already used, e.g. 4,6">modifier lengths used <input id="mlen" class="need-in wide" maxlength="30" placeholder="-" autocomplete="off"></label>
+        </div>
+        <small class="hint">Every word must meet all the ticked rules; words that don't are hidden. "Load from Magic Wand" sets these from the level's rules.</small>
       </div>
       <div class="field">
         <span class="lbl">Length</span>
@@ -180,6 +190,9 @@
           <label class="chip">modifier slots <select id="board-slots"><option value="2" selected>2</option><option value="3">3</option><option value="1">1</option></select></label>
           <label class="chip" title="The classist relic lowers every class threshold to 2/3"><input type="checkbox" id="board-classist"> classist relic</label>
           <label class="chip" title="Suggest modifiers your rack can spell"><input type="checkbox" id="board-suggest" checked> suggest from rack</label>
+          <label class="chip" title="Level rule: towers can hold only 1 modifier"><input type="checkbox" id="rule-t1"> towers: 1 modifier</label>
+          <label class="chip" title="Level rule: each new modifier needs a unique word length"><input type="checkbox" id="rule-mlen"> unique modifier lengths</label>
+          <label class="chip" title="Level rules: your towers/buildings have 1 base damage, range or HP">1 base: <input type="checkbox" data-base1="damage">dmg <input type="checkbox" data-base1="range">range <input type="checkbox" data-base1="hp">HP</label>
           <button id="board-go">Check classes</button>
           <button id="board-load" class="hidden" title="Load the last board Magic Wand sent">Load from Magic Wand</button>
         </div>

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -64,15 +65,31 @@ RESTRICTIONS = {
     "over1": lambda w: any(SCORES[c] > 1 for c in w),    # some letter is worth more than 1 point
     "endcons": lambda w: w[-1] not in VOWELS,            # last letter is a consonant (Y counts as one)
     "endvowel": lambda w: w[-1] in VOWELS,               # last letter is A, E, I, O or U
+    "startvowel": lambda w: w[0] in VOWELS,
+    "startcons": lambda w: w[0] not in VOWELS,
+    "norepeat": lambda w: len(set(w)) == len(w),         # no letter used twice
+    "pts2x2": lambda w: sum(SCORES[c] >= 2 for c in w) >= 2,   # two letters worth 2+ points
 }
 # "pts3" etc.: some letter is worth at least that many points ("over1" is the old name of pts2)
 for _p in (2, 3, 4, 5, 8, 10):
     RESTRICTIONS[f"pts{_p}"] = lambda w, p=_p: any(SCORES[c] >= p for c in w)
+SUM_RE = re.compile(r"sum(\d{1,3})")   # "sum12": the word's letters total 12+ points
+
+
+def restriction_key_ok(key: str) -> bool:
+    return key in RESTRICTIONS or bool(SUM_RE.fullmatch(key))
+
+
+def _restriction(word: str, key: str) -> bool:
+    m = SUM_RE.fullmatch(key)
+    if m:
+        return sum(SCORES[c] for c in word) >= int(m.group(1))
+    return RESTRICTIONS[key](word)
 
 
 def restrictions_ok(word: str, restrict: tuple[str, ...], need: str = "") -> bool:
     """All ticked level restrictions hold, and the word contains every `need` letter."""
-    return all(c in word for c in need) and all(RESTRICTIONS[r](word) for r in restrict)
+    return all(c in word for c in need) and all(_restriction(word, r) for r in restrict)
 
 
 @dataclass
@@ -87,6 +104,11 @@ class Filters:
     restrict: tuple[str, ...] = ()     # keys of RESTRICTIONS; all must hold
     need: str = ""               # level restriction: every word contains each of these letters
     harv: frozenset = frozenset()      # harvesters must have all these tags; other kinds unaffected
+    # level rules about what's already built: towers can't start with these letters or have
+    # these lengths, modifiers can't have these lengths
+    t_noinit: str = ""
+    t_nolen: frozenset = frozenset()
+    m_nolen: frozenset = frozenset()
     effects: frozenset = frozenset()   # modifier effects to rank first, like preferred types
 
     def word_ok(self, word: str, pos: str) -> bool:
@@ -104,6 +126,10 @@ class Filters:
         elif self.include_pos and not any(p in pos for p in self.include_pos):
             return False
         if self.harv and pos == "H" and not self.harv <= HARVESTERS.get(word, frozenset()):
+            return False
+        if pos == "T" and (word[0] in self.t_noinit or len(word) in self.t_nolen):
+            return False
+        if pos in ("A", "Q") and len(word) in self.m_nolen:
             return False
         return restrictions_ok(word, self.restrict, self.need)
 

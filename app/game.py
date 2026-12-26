@@ -38,6 +38,13 @@ def load(path: str, defs: dict[str, str]):
     return rows, stats, effects, harv
 
 
+def load_defaults(path: str) -> dict[str, dict]:
+    """Each unit kind's plain default stats (units.json "defaults"), by kind tag."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return {KINDS[d["kind"]]: d for d in data.get("defaults") or [] if d.get("kind") in KINDS}
+
+
 def harvester_tags(u: dict) -> frozenset[str]:
     """What a harvester gathers and its specials: "wood", "ore", "crystal", "multi" (two or
     more resources), "multi_harvest" and "harvest_aura"."""

@@ -142,6 +142,11 @@ button.link { background: none; border: none; padding: 0 0 0 .5rem; color: var(-
   background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: .4rem; }
 .board-opts { display: flex; flex-direction: column; gap: .35rem; align-items: flex-start; }
 .board-sum { margin: .5rem 0; font-weight: 600; }
+.hint.ok { color: var(--accent); }
+.hint.warn { color: var(--bad); }
+.need-in.wide { width: 4.5rem; }
+.chip:has(.need-in.wide:not(:placeholder-shown)), .chip:has(#sumpts:not(:placeholder-shown)) { border-color: var(--accent2); background: #1c3047; }
+.built-rules { margin-top: .35rem; }
 .board-sum .ok, .bmet .met { color: var(--accent); }
 .bcard { border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; margin: .4rem 0; background: var(--panel2); }
 .bhead { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }

@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 import classes
 import game
 import solver
-from solver import MIN_LEN, QUESTS, RESTRICTIONS, Filters, Lexicon, letters_only, read_tsv, restrictions_ok
+from solver import (MIN_LEN, QUESTS, Filters, Lexicon, letters_only, read_tsv, restriction_key_ok,
+                    restrictions_ok)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS_DIR = os.environ.get("LISTS_DIR", os.path.join(HERE, "lists"))
@@ -109,14 +110,17 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 
 def make_filters(min_len: int, max_len: int, pos: str, exclude_nouns: bool, quest: str = "",
                  restrict: str = "", prefer: str = "", effects: str = "", need: str = "",
-                 harv: str = "") -> Filters:
+                 harv: str = "", tinit: str = "", tlen: str = "", mlen: str = "") -> Filters:
+    def lens(s: str) -> frozenset:
+        return frozenset(int(x) for x in re.findall(r"\d{1,2}", s))
     return Filters(min_len=max(MIN_LEN, min_len), max_len=min(15, max_len),
+                   t_noinit="".join(sorted(set(letters_only(tinit)))), t_nolen=lens(tlen), m_nolen=lens(mlen),
                    include_pos="".join(c for c in pos if c in POS_TAGS),
                    exclude_nouns=exclude_nouns, blocked=blocked() | GAME_BLACKLIST,
                    quest=quest if quest in QUESTS else "",
                    prefer="".join(c for c in prefer if c in POS_TAGS),
                    effects=frozenset(e for e in effects.split(",")[:40] if re.fullmatch(r"[a-z_]{1,30}", e)),
-                   restrict=tuple(r for r in RESTRICTIONS if r in restrict.split(",")),
+                   restrict=tuple(dict.fromkeys(r for r in restrict.split(",")[:20] if restriction_key_ok(r))),
                    need="".join(sorted(set(letters_only(need))))[:5],
                    harv=frozenset(t for t in harv.split(",") if t in HARV_TAGS))
 
@@ -143,10 +147,12 @@ def dicts():
 def words(letters: str, dict: str = DEFAULT_DICT, min_len: int = MIN_LEN, max_len: int = 15, pos: str = "",
           exclude_nouns: bool = False, contains: str = "", starts: str = "", ends: str = "",
           must: str = "", quest: str = "", restrict: str = "", prefer: str = "", effects: str = "",
-          need: str = "", harv: str = "", start: str = "", limit: int = Query(3000, le=10000)):
+          need: str = "", harv: str = "", tinit: str = "", tlen: str = "", mlen: str = "",
+          start: str = "", limit: int = Query(3000, le=10000)):
     lex = get_lex(dict)
     letters = letters_only(letters)[:MAX_RACK]
-    flt = make_filters(min_len, max_len, pos, exclude_nouns, quest, restrict, prefer, effects, need, harv)
+    flt = make_filters(min_len, max_len, pos, exclude_nouns, quest, restrict, prefer, effects, need, harv,
+                       tinit, tlen, mlen)
     return lex.find_words(letters, flt, letters_only(contains), letters_only(starts),
                           letters_only(ends), letters_only(must), limit, letters_only(start)[:26])
 
@@ -166,6 +172,9 @@ class SolveReq(BaseModel):
     restrict: str = ""       # comma-separated level restrictions
     need: str = ""           # level restriction: letters every word must contain
     harv: str = ""           # comma-separated harvester tags every harvester must have
+    tinit: str = ""          # level rules about what's built: tower initials used,
+    tlen: str = ""           # tower word lengths used,
+    mlen: str = ""           # modifier word lengths used
     start: str = ""        # sort letter: rank combos by their best word starting with it
     sort: str = ""           # "best" or "vowels" (any sort if loose): search specially for it
     loose: bool = False      # rank by the sort first, leftovers second
@@ -178,7 +187,7 @@ def solve(req: SolveReq):
     lex = get_lex(req.dict)
     letters = letters_only(req.letters)[:MAX_RACK]
     flt = make_filters(req.min_len, req.max_len, req.pos, req.exclude_nouns, req.quest, req.restrict,
-                       req.prefer, req.effects, req.need, req.harv)
+                       req.prefer, req.effects, req.need, req.harv, req.tinit, req.tlen, req.mlen)
     must_words = [w for w in (letters_only(x) for x in req.must_words) if w]
     res = lex.solve(letters, flt, must_words, letters_only(req.must_letters),
                     slack=req.slack, time_limit=req.time_limit, start=letters_only(req.start)[:6],
@@ -299,9 +308,22 @@ class EvalReq(BaseModel):
     rack: str = ""                 # for modifier suggestions
     classist: bool = False         # the relic that lowers every threshold to 2/3
     slots: int = Field(2, ge=1, le=3)   # modifier slots per building
+    tower_slots: int = Field(0, ge=0, le=3)   # level rule "Towers can hold only 1 modifier" (0 = slots)
+    base1: list[str] = Field([], max_length=3)   # level rules "1 base damage/range/HP"
     suggest: bool = True
     restrict: str = ""
     need: str = ""
+    mlen: str = ""                 # level rule: modifier lengths already used
+    unique_mod_len: bool = False   # level rule "Each new modifier needs a unique word length"
+
+
+_defaults: dict = {}
+
+
+def kind_defaults() -> dict:
+    if not _defaults and GAME_FILE:
+        _defaults.update(game.load_defaults(GAME_FILE))
+    return _defaults
 
 
 @app.post("/api/board/eval")
@@ -315,7 +337,7 @@ def eval_board(req: EvalReq):
     rack = letters_only(req.rack)[:MAX_RACK]
     mods_avail: list[tuple[str, dict]] = []
     if req.suggest and rack:
-        flt = make_filters(MIN_LEN, 15, "AQ", False, restrict=req.restrict, need=req.need)
+        flt = make_filters(MIN_LEN, 15, "AQ", False, restrict=req.restrict, need=req.need, mlen=req.mlen)
         found = lex.find_words(rack, flt, limit=4000)["words"]
         mods_avail = [(r["w"], stats(r["w"])) for r in found if r["w"] in lex.units]
     out = []
@@ -343,28 +365,36 @@ def eval_board(req: EvalReq):
             row["error"] = "only towers and harvesters have classes"
             out.append(row)
             continue
-        ev = classes.evaluate(unit, kind, mods, req.classist)
+        base1 = frozenset(x for x in req.base1 if x in ("damage", "range", "hp"))
+
+        def evf(ms: list[dict], unit=unit, kind=kind, base1=base1) -> dict:
+            return classes.evaluate(unit, kind, ms, req.classist, base1, kind_defaults().get(kind))
+
+        ev = evf(mods)
         row.update(ev)
-        free = req.slots - len(mods)
+        slots = req.tower_slots if kind == "T" and req.tower_slots else req.slots
+        free = slots - len(mods)
         row["free_slots"] = max(0, free)
         if free > 0 and mods_avail:
-            row["suggestions"] = suggest(unit, kind, mods, mods_avail, rack, set(ev["met"]), free, req.classist)
+            row["suggestions"] = suggest(evf, mods, mods_avail, rack, set(ev["met"]), free, req.unique_mod_len)
         out.append(row)
     modded = sum(1 for r in out if sum(m["ok"] for m in r.get("modifiers", [])) >= 2)
     return {"buildings": out, "fully_modded": {"have": modded, "need": 4},
             "triple_class": [r["word"] for r in out if len(r.get("met", [])) >= 3]}
 
 
-def suggest(unit: dict, kind: str, mods: list[dict], avail: list[tuple[str, dict]], rack: str,
-            met: set, free: int, classist: bool) -> list[dict]:
-    """Modifiers from the rack (one, or two that fit together) ranked by classes met."""
+def suggest(evf, mods: list[dict], avail: list[tuple[str, dict]], rack: str,
+            met: set, free: int, unique_len: bool) -> list[dict]:
+    """Modifiers from the rack (one, or two that fit together) ranked by classes met.
+    `evf` evaluates the building with a list of modifiers; `unique_len` (a level rule) means two
+    new modifiers can't share a word length."""
     def score(ev):   # classes met, then how close the three nearest unmet ones are
         near = sorted((c["progress"] for c in ev["classes"] if c["allowed"] and not c["met"]), reverse=True)[:3]
         return (len(ev["met"]), round(sum(near), 3))
 
     singles = []
     for w, mu in avail:
-        ev = classes.evaluate(unit, kind, mods + [mu], classist)
+        ev = evf(mods + [mu])
         singles.append((score(ev), w, mu, ev))
     singles.sort(key=lambda x: (x[0], x[1]), reverse=True)
     picks = [(s, [w], ev) for s, w, _, ev in singles[:60]]
@@ -374,9 +404,9 @@ def suggest(unit: dict, kind: str, mods: list[dict], avail: list[tuple[str, dict
         for i in range(len(top)):
             for j in range(i, len(top)):
                 (_, w1, m1, _), (_, w2, m2, _) = top[i], top[j]
-                if (solver.counts_of(w1 + w2) > rc).any():
+                if (solver.counts_of(w1 + w2) > rc).any() or (unique_len and len(w1) == len(w2)):
                     continue
-                ev = classes.evaluate(unit, kind, mods + [m1, m2], classist)
+                ev = evf(mods + [m1, m2])
                 picks.append((score(ev), [w1, w2], ev))
     picks.sort(key=lambda x: (x[0], -len(x[1])), reverse=True)
     res, seen = [], set()
