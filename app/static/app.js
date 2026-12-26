@@ -861,7 +861,8 @@ async function boardLoad() {
   await boardCheck();
   const qs = [d.quest, ...(d.quests || [])].filter(Boolean);
   if (qs.length || d.level)
-    $("#board-out").prepend(el("div", "hint", `From Magic Wand${d.level ? ` (level ${d.level})` : ""}, ${d.received_at || ""}${qs.length ? ` · quests: ${[...new Set(qs)].join(" · ")}` : ""}`));
+    $("#board-out").prepend(el("div", "hint", `From Magic Wand${d.level ? ` (level ${d.level})` : ""}, ${d.received_at || ""}${qs.length ? ` · quests: ${[...new Set(qs)].join(" · ")}` : ""}` +
+      (d.rack ? "" : " · rack empty (mid-wave), so your letters were kept")));
 }
 $("#board-go").onclick = boardCheck;
 $("#board-load").onclick = boardLoad;
