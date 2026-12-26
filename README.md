@@ -19,7 +19,9 @@ A self-hosted word finder and multi-word solver for **Towers of Babble**. Enter 
 - **Word types.** With the game's list, each type (tower, harvester, action modifier, quality modifier) can be **allowed**, **preferred** (combos with the most of it come first, and other types still fill in) or **excluded**. Presets: only towers, only harvesters, only modifiers, no harvesters. For example, prefer harvesters early in a run, then exclude them later. Modifiers buff your units without adding one that may reroute enemies. Without it, the Scrabble lists fall back to grammar tags (Scrabble lists plus WordNet), which only roughly match the game.
 - **Harvester kind.** With the game's list, limit harvesters to those that gather wood, ore or crystal, gather 2+ resources, or have the multi-harvest or harvest aura special. Every ticked item must hold; towers and modifiers are unaffected.
 - **Modifier effects.** With the game's list, tick the effects you want a modifier to add to a tower (multi-harvest, healing aura, damage, slow, crit and so on, read from `units.json`). Modifiers with a ticked effect get ★ and combos with the most of them come first.
-- **Quests.** Palindrome, 3+ or 4+ of one letter, Y is the only vowel, double pair, book end, vowel heavy, and cursed word (needs the game's `cursed_words.txt` in `game/`). Quest words (★) and combos containing them sort to the top.
+- **Quests.** Palindrome, 3+ or 4+ of one letter, Y is the only vowel, double pair, book end, vowel heavy, cursed word (needs the game's `cursed_words.txt` in `game/`), and 3 of a kind (the same tower or harvester three times). Quest words (★) and combos containing them sort to the top.
+- **Board panel** (game's list). List your buildings and their modifiers to see each one's **secret classes**, the closest ones and what they're missing, progress on **fully modded** (4 buildings with 2 modifiers) and **triple-class**, and modifiers your rack can spell that would complete a class. Totals use the game's formulas but leave out talents, mastery, relics (except classist) and meta-word bonuses, so the game may show a class the panel calls close.
+- **Meta word helper.** Type the initials of the buildings already in a line (`?` for a gap) to list 8+ letter words that fit, and jump to combos starting with the letters still needed.
 - **Level restrictions.** For levels that limit which words you can play: every word must use the same letter twice, must contain a letter worth at least X points (2, 3, 4, 5, 8 or 10), must end with a consonant (Y counts as a consonant), must end with a vowel (A, E, I, O, U), or must contain a given letter (type it in "every word has"). Words that break a ticked rule are hidden.
 - **Dictionaries.** The game's own list (default when `game/units.json` is present), NWL2023 (default otherwise), TWL2016, Collins CSW21, OSPD5, ENABLE, Words With Friends. A **word check** shows which lists contain a word.
 - **Blocklist.** "Game rejects this" hides a word from all results, and the list persists across restarts. With the game's `blacklist.txt` in `game/`, words the game refuses are hidden automatically.
@@ -73,6 +75,19 @@ Your blocked words in `state/` and the game file in `game/` are kept across `git
 The Scrabble tournament lists are copyrighted, so they are **not included in this repo**. `tools/fetch_lists.py` downloads them during the Docker build from a pinned commit of [scrabblewords/scrabblewords](https://github.com/scrabblewords/scrabblewords) and checks each file's SHA-256 hash. Only ENABLE, which is public domain, ships in `data/`.
 
 The game uses its own list, close to NWL2023 but not the same: about 3,300 of its words aren't in NWL2023, and about 4,400 NWL2023 words aren't in the game. With `game/units.json` you get the exact list. It is the game developers' data, so it's never committed here, and `.gitignore` keeps it out. With a Scrabble list instead, block any word the game rejects.
+
+## Optional: board uploads from Magic Wand
+
+Off by default; only useful with the author's separate Magic Wand tool. To turn it on, create `compose.override.yaml` (it's gitignored) with:
+
+```yaml
+services:
+  babble:
+    environment:
+      MAGIC_WAND: "1"
+```
+
+Then put a long random token in `state/board_token.txt` and give the same token to Magic Wand, and run `docker compose up -d`. Magic Wand sends `POST /api/board` with `Authorization: Bearer <token>`, and the Board panel gets a "Load from Magic Wand" button.
 
 ## How the solver works
 

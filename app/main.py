@@ -1,13 +1,16 @@
+import hmac
 import json
 import os
 import re
 import threading
+import time
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import classes
 import game
 import solver
 from solver import MIN_LEN, QUESTS, RESTRICTIONS, Filters, Lexicon, letters_only, read_tsv, restrictions_ok
@@ -17,6 +20,10 @@ LISTS_DIR = os.environ.get("LISTS_DIR", os.path.join(HERE, "lists"))
 STATE_DIR = os.environ.get("STATE_DIR", "/data")
 GAME_DIR = os.environ.get("GAME_DIR", "/game")
 BLOCK_FILE = os.path.join(STATE_DIR, "blocked.txt")
+BOARD_FILE = os.path.join(STATE_DIR, "board.json")         # the last board Magic Wand sent
+TOKEN_FILE = os.path.join(STATE_DIR, "board_token.txt")    # its upload token; no file = uploads off
+# Board uploads from Magic Wand (the owner's own companion tool): off unless MAGIC_WAND=1
+MAGIC_WAND = os.environ.get("MAGIC_WAND", "").strip().lower() in ("1", "true", "yes", "on")
 MAX_RACK = 80
 POS_TAGS = "nvarx" + "".join(game.KINDS.values())
 
@@ -129,7 +136,7 @@ def dicts():
     if GAME_FILE:
         get_lex("game")   # fills in its word count
     return {"dicts": DICTS, "default": DEFAULT_DICT, "cursed": len(solver.CURSED),
-            "blacklist": len(GAME_BLACKLIST)}
+            "blacklist": len(GAME_BLACKLIST), "magic_wand": MAGIC_WAND}
 
 
 @app.get("/api/words")
@@ -225,6 +232,163 @@ def check(word: str, dict: str = DEFAULT_DICT):
         info = {**info, "unit": json.loads(unit), "kind": get_lex("game").pos_of[w]}
     return {**info, "in": [d for d in DICT_IDS if w in word_set(d)], "blocked": w in blocked(),
             "blacklisted": w in GAME_BLACKLIST}
+
+
+# ---------- board: buildings on the map, secret classes, uploads from Magic Wand ----------
+class Building(BaseModel):
+    word: str = Field("", max_length=40)
+    modifiers: list[str] = Field([], max_length=6)
+
+
+class BoardUpload(BaseModel):
+    rack: str = Field("", max_length=200)
+    level: str = Field("", max_length=100)
+    quest: str = Field("", max_length=400)
+    quests: list[str] = Field([], max_length=30)
+    restrictions: list[str] = Field([], max_length=30)
+    towers: list[Building] = Field([], max_length=200)
+    harvesters: list[Building] = Field([], max_length=200)
+
+
+def board_token() -> str:
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+@app.post("/api/board")
+def put_board(board: BoardUpload, authorization: str = Header("")):
+    """Magic Wand sends the current game state here. Needs "Authorization: Bearer <token>",
+    the token being the contents of state/board_token.txt. Off unless MAGIC_WAND=1."""
+    if not MAGIC_WAND:
+        raise HTTPException(404, "Not Found")
+    token = board_token()
+    if not token:
+        raise HTTPException(503, "board uploads are off: no state/board_token.txt")
+    sent = authorization[7:].strip() if authorization[:7].lower() == "bearer " else ""
+    if not hmac.compare_digest(sent.encode(), token.encode()):
+        raise HTTPException(401, "missing or wrong token")
+    if any(len(s) > 400 for s in board.quests + board.restrictions):
+        raise HTTPException(422, "quest or restriction text too long")
+    data = board.model_dump()
+    data["received_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    tmp = BOARD_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, BOARD_FILE)
+    return {"ok": True, "received_at": data["received_at"],
+            "buildings": len(board.towers) + len(board.harvesters)}
+
+
+@app.get("/api/board")
+def get_board():
+    """The last board Magic Wand sent, or {} if none."""
+    if not MAGIC_WAND:
+        raise HTTPException(404, "Not Found")
+    try:
+        with open(BOARD_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+class EvalReq(BaseModel):
+    buildings: list[Building] = Field([], max_length=200)
+    rack: str = ""                 # for modifier suggestions
+    classist: bool = False         # the relic that lowers every threshold to 2/3
+    slots: int = Field(2, ge=1, le=3)   # modifier slots per building
+    suggest: bool = True
+    restrict: str = ""
+    need: str = ""
+
+
+@app.post("/api/board/eval")
+def eval_board(req: EvalReq):
+    """Each building's secret classes (met, then closest) and, from the rack, the modifiers
+    that would complete the most classes. Plus progress on the "fully modded" quest."""
+    if not GAME_FILE:
+        raise HTTPException(400, "needs the game's units.json")
+    lex = get_lex("game")
+    stats = lambda w: json.loads(lex.units[w]) if w in lex.units else None
+    rack = letters_only(req.rack)[:MAX_RACK]
+    mods_avail: list[tuple[str, dict]] = []
+    if req.suggest and rack:
+        flt = make_filters(MIN_LEN, 15, "AQ", False, restrict=req.restrict, need=req.need)
+        found = lex.find_words(rack, flt, limit=4000)["words"]
+        mods_avail = [(r["w"], stats(r["w"])) for r in found if r["w"] in lex.units]
+    out = []
+    for b in req.buildings:
+        w = letters_only(b.word)
+        if not w:
+            continue
+        unit, kind = stats(w), lex.pos_of.get(w, "")
+        row = {"word": w, "kind": kind, "modifiers": [], "error": ""}
+        if not unit:
+            row["error"] = "not in the game's word list"
+            out.append(row)
+            continue
+        mods = []
+        for m in b.modifiers:
+            mw = letters_only(m)
+            if not mw:
+                continue
+            mu, mk = stats(mw), lex.pos_of.get(mw, "")
+            ok = bool(mu) and mk in ("A", "Q")
+            row["modifiers"].append({"word": mw, "kind": mk, "ok": ok})
+            if ok:
+                mods.append(mu)
+        if kind not in ("T", "H"):
+            row["error"] = "only towers and harvesters have classes"
+            out.append(row)
+            continue
+        ev = classes.evaluate(unit, kind, mods, req.classist)
+        row.update(ev)
+        free = req.slots - len(mods)
+        row["free_slots"] = max(0, free)
+        if free > 0 and mods_avail:
+            row["suggestions"] = suggest(unit, kind, mods, mods_avail, rack, set(ev["met"]), free, req.classist)
+        out.append(row)
+    modded = sum(1 for r in out if sum(m["ok"] for m in r.get("modifiers", [])) >= 2)
+    return {"buildings": out, "fully_modded": {"have": modded, "need": 4},
+            "triple_class": [r["word"] for r in out if len(r.get("met", [])) >= 3]}
+
+
+def suggest(unit: dict, kind: str, mods: list[dict], avail: list[tuple[str, dict]], rack: str,
+            met: set, free: int, classist: bool) -> list[dict]:
+    """Modifiers from the rack (one, or two that fit together) ranked by classes met."""
+    def score(ev):   # classes met, then how close the three nearest unmet ones are
+        near = sorted((c["progress"] for c in ev["classes"] if c["allowed"] and not c["met"]), reverse=True)[:3]
+        return (len(ev["met"]), round(sum(near), 3))
+
+    singles = []
+    for w, mu in avail:
+        ev = classes.evaluate(unit, kind, mods + [mu], classist)
+        singles.append((score(ev), w, mu, ev))
+    singles.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    picks = [(s, [w], ev) for s, w, _, ev in singles[:60]]
+    if free >= 2:   # pairs among the most promising singles that fit the rack together
+        top = singles[:40]
+        rc = solver.counts_of(rack)
+        for i in range(len(top)):
+            for j in range(i, len(top)):
+                (_, w1, m1, _), (_, w2, m2, _) = top[i], top[j]
+                if (solver.counts_of(w1 + w2) > rc).any():
+                    continue
+                ev = classes.evaluate(unit, kind, mods + [m1, m2], classist)
+                picks.append((score(ev), [w1, w2], ev))
+    picks.sort(key=lambda x: (x[0], -len(x[1])), reverse=True)
+    res, seen = [], set()
+    for s, ws, ev in picks:
+        key = tuple(sorted(ws))
+        if key in seen:
+            continue
+        seen.add(key)
+        res.append({"mods": ws, "met": ev["met"], "new": [c for c in ev["met"] if c not in met]})
+        if len(res) == 8:
+            break
+    return res
 
 
 class BlockReq(BaseModel):

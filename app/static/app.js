@@ -21,19 +21,19 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-slots"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
              pos: $$(".pos-chips input[value]:checked").map(c => c.value).join(""), restrict: restrictions(), loose: $("#loose").checked,
              sawGame: DICTS.some(d => d.game),
              exclude_nouns: $("#exclude_nouns").checked};
-  FIELDS.forEach(f => s[f] = $("#" + f).value);
+  FIELDS.forEach(f => { if ($("#" + f)) s[f] = $("#" + f).value; });   // (game-only fields may be absent)
   localStorage.setItem("babble", JSON.stringify(s));
 }
 function load() {
   let s; try { s = JSON.parse(localStorage.getItem("babble") || "{}"); } catch { s = {}; }
-  FIELDS.forEach(f => { if (s[f] != null) $("#" + f).value = s[f]; });
+  FIELDS.forEach(f => { if (s[f] != null && $("#" + f)) $("#" + f).value = s[f]; });
   if (+$("#min_len").value < 3) $("#min_len").value = 3;   // older saved settings allowed 2
   if ($("#quest").selectedIndex < 0) $("#quest").value = "";   // saved quest no longer offered
   $$(".pos-chips input[value]").forEach(c => c.checked = (s.pos || "").includes(c.value));
@@ -654,6 +654,9 @@ async function loadDicts() {
   // the cursed-word quest needs the game's cursed_words.txt
   if (r.cursed) $("#quest-cursed").hidden = false;
   else $("#quest-cursed").remove();
+  // the Board panel needs the game's stats; loading from Magic Wand needs MAGIC_WAND=1
+  if (!DICTS.some(d => d.game)) $("#board-tools").remove();
+  else if (r.magic_wand) $("#board-load").classList.remove("hidden");
   // "3 of a kind" needs unit types, so the game's list
   if (DICTS.some(d => d.game)) $("#quest-kind3").hidden = false;
   else $("#quest-kind3").remove();
@@ -764,4 +767,105 @@ function useMeta(need) {
   $("#solve-out").scrollIntoView({behavior: "smooth", block: "start"});
 }
 $("#meta-line").addEventListener("input", () => { clearTimeout(metaTimer); metaTimer = setTimeout(metaSearch, 250); });
+
+// ---------- board: secret classes ----------
+// "WORD: MOD, MOD" per line -> [{word, modifiers}]
+function parseBoard() {
+  return $("#board-in").value.split("\n").map(line => {
+    const [w, rest = ""] = line.split(":");
+    return {word: clean(w), modifiers: rest.split(/[,\s]+/).map(clean).filter(Boolean)};
+  }).filter(b => b.word);
+}
+function writeBoard(list) {
+  $("#board-in").value = list.map(b => b.word + (b.modifiers.length ? ": " + b.modifiers.join(", ") : "")).join("\n");
+  save();
+}
+const STAT_NAMES = {max_hp: "max HP", attack_speed: "attack speed", harvest_amount: "harvest amount",
+                    harvest_interval: "harvest interval", ...EFFECT_NAMES};
+let boardSeq = 0;
+async function boardCheck() {
+  const out = $("#board-out");
+  const buildings = parseBoard();
+  if (!buildings.length) { out.replaceChildren(el("div", "hint", "Add some buildings first.")); return; }
+  const seq = ++boardSeq;
+  out.replaceChildren(el("div", "hint", "Checking…"));
+  const body = {buildings, rack: $("#board-suggest").checked ? clean($("#letters").value) : "",
+                classist: $("#board-classist").checked, slots: +$("#board-slots").value,
+                restrict: restrictions(), need: clean($("#need").value)};
+  let d;
+  try {
+    const r = await fetch("/api/board/eval", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    d = await r.json();
+  } catch { d = null; }
+  if (seq !== boardSeq) return;
+  if (!d || !d.buildings) { out.replaceChildren(el("div", "hint", d?.detail || "Check failed.")); return; }
+  out.replaceChildren();
+  const sum = el("div", "board-sum");
+  sum.append(el("span", d.fully_modded.have >= d.fully_modded.need ? "ok" : null,
+                `Fully modded: ${d.fully_modded.have}/${d.fully_modded.need} buildings with 2 modifiers`),
+             " · ",
+             el("span", d.triple_class.length ? "ok" : null,
+                `Triple-class: ${d.triple_class.length ? d.triple_class.join(", ") : "none yet"}`));
+  out.append(sum);
+  d.buildings.forEach((b, i) => out.append(buildingCard(b, i)));
+}
+function buildingCard(b, i) {
+  const card = el("div", "bcard");
+  const head = el("div", "bhead");
+  head.append(el("b", null, b.word), el("span", "pos k" + (b.kind || "x"), KIND_BADGE[b.kind] || "?"));
+  for (const m of b.modifiers || []) head.append(el("span", m.ok ? "bmod" : "bmod bad", m.word + (m.ok ? "" : " ✗")));
+  if (b.free_slots != null) head.append(el("small", "hint", ` ${b.free_slots} free slot${b.free_slots === 1 ? "" : "s"}`));
+  card.append(head);
+  if (b.error) { card.append(el("div", "hint", b.error)); return card; }
+  const met = b.classes.filter(c => c.met);
+  const metLine = el("div", "bmet");
+  metLine.append(met.length ? `Classes (${met.length}): ` : "No classes yet.");
+  met.forEach(c => metLine.append(el("span", "cls met", c.label)));
+  card.append(metLine);
+  const near = b.classes.filter(c => !c.met && c.allowed && c.progress > 0).slice(0, 3);
+  if (near.length) {
+    const nl = el("div", "bnear");
+    nl.append("Closest: ");
+    near.forEach(c => {
+      const s = el("span", "cls");
+      s.append(c.label + " ");
+      s.append(el("small", null, c.reqs.map(r => `${STAT_NAMES[r.stat] || r.stat} ${r.have}/${r.need}${r.ok ? "✓" : ""}`).join(", ")));
+      nl.append(s);
+    });
+    card.append(nl);
+  }
+  if (b.suggestions?.length) {
+    const sl = el("div", "bsug");
+    sl.append("From your rack: ");
+    b.suggestions.forEach(s => {
+      const btn = el("button", "sug" + (s.new.length ? " gain" : ""));
+      const names = s.new.map(id => b.classes.find(c => c.id === id)?.label || id);
+      btn.textContent = s.mods.join(" + ") + (names.length ? ` → ${names.join(", ")}` : "");
+      btn.title = `Classes with this: ${s.met.length}. Click to add to ${b.word}.`;
+      btn.onclick = () => {
+        const list = parseBoard();
+        if (list[i]) { list[i].modifiers.push(...s.mods); writeBoard(list); boardCheck(); }
+      };
+      sl.append(btn);
+    });
+    card.append(sl);
+  }
+  return card;
+}
+async function boardLoad() {
+  let d;
+  try { d = await (await fetch("/api/board")).json(); } catch { d = null; }
+  if (!d || !(d.towers || d.harvesters)) { $("#board-out").replaceChildren(el("div", "hint", "Magic Wand hasn't sent a board yet.")); return; }
+  writeBoard([...(d.towers || []), ...(d.harvesters || [])].map(b => ({word: clean(b.word), modifiers: (b.modifiers || []).map(clean).filter(Boolean)})));
+  if (d.rack) { $("#letters").value = clean(d.rack); renderRack(); save(); }
+  await boardCheck();
+  const qs = [d.quest, ...(d.quests || [])].filter(Boolean);
+  if (qs.length || d.level)
+    $("#board-out").prepend(el("div", "hint", `From Magic Wand${d.level ? ` (level ${d.level})` : ""}, ${d.received_at || ""}${qs.length ? ` · quests: ${[...new Set(qs)].join(" · ")}` : ""}`));
+}
+$("#board-go").onclick = boardCheck;
+$("#board-load").onclick = boardLoad;
+$("#board-in").addEventListener("input", save);
+$("#board-slots").addEventListener("change", () => { save(); boardCheck(); });
+$("#board-classist").addEventListener("change", boardCheck);
 $("#meta-min").addEventListener("change", metaSearch);

@@ -172,6 +172,21 @@
         </div>
       </div>
     </details>
+    <details class="tools" id="board-tools">
+      <summary>Board: secret classes · fully modded · triple-class</summary>
+      <div class="board-grid">
+        <textarea id="board-in" rows="6" spellcheck="false" placeholder="One building per line: WORD: MODIFIER, MODIFIER&#10;FORT: IS, IN&#10;CAT&#10;DAGO"></textarea>
+        <div class="board-opts">
+          <label class="chip">modifier slots <select id="board-slots"><option value="2" selected>2</option><option value="3">3</option><option value="1">1</option></select></label>
+          <label class="chip" title="The classist relic lowers every class threshold to 2/3"><input type="checkbox" id="board-classist"> classist relic</label>
+          <label class="chip" title="Suggest modifiers your rack can spell"><input type="checkbox" id="board-suggest" checked> suggest from rack</label>
+          <button id="board-go">Check classes</button>
+          <button id="board-load" class="hidden" title="Load the last board Magic Wand sent">Load from Magic Wand</button>
+        </div>
+      </div>
+      <small class="hint">Classes are computed from the game data: base word plus modifiers. Talents, mastery, relics (except classist) and meta-word bonuses aren't counted, so a "close" class may already be met in game. Click a suggestion to add it to that building.</small>
+      <div id="board-out"></div>
+    </details>
     <details class="tools" id="meta-tools">
       <summary>Meta word helper: buildings in a line whose initials spell a word</summary>
       <div class="inline meta-in">

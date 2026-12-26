@@ -8,6 +8,7 @@ services:
       - "8090:8000"
     # environment:
     #   DEFAULT_DICT: nwl2023   # default: the game's own list if game/units.json exists, else nwl2023
+    #   MAGIC_WAND: "1"         # accept board uploads from the Magic Wand companion tool (off by default)
     volumes:
       - ./state:/data   # blocked.txt: words the game rejects
       - ./game:/game:ro # put the game's units.json here (see game/README.md)
