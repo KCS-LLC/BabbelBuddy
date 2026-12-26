@@ -65,6 +65,9 @@ RESTRICTIONS = {
     "endcons": lambda w: w[-1] not in VOWELS,            # last letter is a consonant (Y counts as one)
     "endvowel": lambda w: w[-1] in VOWELS,               # last letter is A, E, I, O or U
 }
+# "pts3" etc.: some letter is worth at least that many points ("over1" is the old name of pts2)
+for _p in (2, 3, 4, 5, 8, 10):
+    RESTRICTIONS[f"pts{_p}"] = lambda w, p=_p: any(SCORES[c] >= p for c in w)
 
 
 def restrictions_ok(word: str, restrict: tuple[str, ...], need: str = "") -> bool:

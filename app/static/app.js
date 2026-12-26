@@ -48,6 +48,10 @@ function load() {
   syncDictMode();
   $("#exclude_nouns").checked = !!s.exclude_nouns;
   $$("[data-restrict]").forEach(c => c.checked = (s.restrict || "").split(",").includes(c.dataset.restrict));
+  // minimum letter points; "over1" is the old 2+ checkbox
+  const pts = (s.restrict || "").split(",").map(r => r === "over1" ? "pts2" : r).find(r => r.startsWith("pts"));
+  $("#minpt").value = pts ? pts.slice(3) : "";
+  if ($("#minpt").selectedIndex < 0) $("#minpt").value = "";
   if (s.solveSort) solveSort = s.solveSort === "score" ? "best" : s.solveSort;   // "Top score" became "Best word"
   $("#loose").checked = !!s.loose;
   if (s.findSort) findSort = s.findSort;
@@ -154,7 +158,12 @@ function syncDictMode() {
 }
 const harvParam = () => isGame() && kinds.H !== "exclude" ? $$("[data-harv]:checked").map(c => c.dataset.harv).join(",") : "";
 $$("[data-harv]").forEach(c => c.addEventListener("change", kindsChanged));
-function restrictions() { return $$("[data-restrict]:checked").map(c => c.dataset.restrict).join(","); }
+function restrictions() {
+  const r = $$("[data-restrict]:checked").map(c => c.dataset.restrict);
+  if ($("#minpt").value) r.push("pts" + $("#minpt").value);
+  return r.join(",");
+}
+$("#minpt").addEventListener("change", () => { save(); if (clean($("#letters").value)) go(); });
 function filterParams() {
   return {
     min_len: Math.max(3, +$("#min_len").value || 3), max_len: +$("#max_len").value || 15,
@@ -622,6 +631,7 @@ $("#reset-filters").onclick = () => {
   $$(".pos-chips input[value]").forEach(c => c.checked = false);
   $("#exclude_nouns").checked = false;
   $$("[data-restrict]").forEach(c => c.checked = false);
+  $("#minpt").value = "";
   $("#need").value = "";
   $$("[data-harv]").forEach(c => c.checked = false);
   for (const k in kinds) kinds[k] = "allow";

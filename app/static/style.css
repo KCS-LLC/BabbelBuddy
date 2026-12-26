@@ -85,6 +85,7 @@ input:focus, select:focus { outline: 2px solid var(--accent2); outline-offset: -
 .chip:has(.need-in:not(:placeholder-shown)) { border-color: var(--accent2); background: #1c3047; }
 .harv-chips { align-items: center; margin-top: .35rem; }
 .harv-chips.off { opacity: .4; pointer-events: none; }
+.chip:has(#minpt option:checked:not([value=""])) { border-color: var(--accent2); background: #1c3047; }
 .effects { margin-top: .35rem; }
 .effects summary { cursor: pointer; font-size: .85rem; color: var(--muted); }
 .effects[open] summary, #effects-count { color: var(--accent); }

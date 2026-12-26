@@ -100,7 +100,7 @@
         <span class="lbl">Level restrictions</span>
         <div class="chips">
           <label class="chip"><input type="checkbox" data-restrict="twice"> same letter twice</label>
-          <label class="chip"><input type="checkbox" data-restrict="over1"> has a letter worth 2+ points</label>
+          <label class="chip" title="Each word must contain at least one letter worth this many points or more">has a letter worth <select id="minpt"><option value="">any</option><option value="2">2+</option><option value="3">3+</option><option value="4">4+</option><option value="5">5+</option><option value="8">8+</option><option value="10">10</option></select> points</label>
           <label class="chip"><input type="checkbox" data-restrict="endcons"> ends with a consonant</label>
           <label class="chip"><input type="checkbox" data-restrict="endvowel"> ends with a vowel</label>
           <label class="chip" title="Every word must contain this letter (type up to 3 letters to need all of them)">every word has <input id="need" class="need-in" maxlength="3" placeholder="?" autocomplete="off"></label>
