@@ -31,7 +31,7 @@ def counts_to_str(v) -> str:
 
 QUESTS = {"pal": "Palindrome", "rep3": "3+ of one letter", "rep4": "4+ of one letter",
           "yonly": "Y is the only vowel", "pair2": "Double pair", "bookend": "Book end",
-          "vheavy": "Vowel heavy", "cursed": "Cursed word"}
+          "vheavy": "Vowel heavy", "cursed": "Cursed word", "kind3": "3 of a kind"}
 # the game's cursed words (game/cursed_words.txt), filled in by main.py when present
 CURSED: set[str] = set()
 # the game's harvesters: word -> what it gathers and its specials (see game.harvester_tags)
@@ -203,15 +203,27 @@ class Lexicon:
                     continue
                 res.append(w)
         q = flt.quest
+        if q == "kind3":   # a tower or harvester the rack can spell three times
+            def qok(w: str) -> bool:
+                return bool(set(self.pos_of.get(w, "")) & {"T", "H"}) and bool((counts_of(w) * 3 <= rack).all())
+        else:
+            def qok(w: str) -> bool:
+                return quest_ok(w, q)
         # quest words, then words starting with one of the `start` letters, first so the limit
         # never cuts them off
-        res.sort(key=lambda w: (not quest_ok(w, q) if q else 0, not self.preferred(w, flt),
+        res.sort(key=lambda w: (not qok(w) if q else 0, not self.preferred(w, flt),
                                 w[0] not in start if start else 0,
                                 -len(w), -self.score(w), w))
         total = len(res)
-        nq = sum(quest_ok(w, q) for w in res) if q else 0
+        nq = sum(qok(w) for w in res) if q else 0
+        words = []
+        for w in res[:limit]:
+            info = self.word_info(w)
+            if q:
+                info["q"] = qok(w)
+            words.append(info)
         return {"total": total, "quest_total": nq, "pref_total": sum(self.preferred(w, flt) for w in res),
-                "words": [self.word_info(w, q) for w in res[:limit]]}
+                "words": words}
 
     # ---------- multi-word solver ----------
     def solve(self, letters: str, flt: Filters, must_words: list[str], must_letters: str,
@@ -238,6 +250,13 @@ class Lexicon:
         quest_sigs = frozenset(s for s in sigs if any(quest_ok(w, quest) for w in self.allowed_words(s, flt))) \
             if quest else frozenset()
         pinned_q = sum(quest_ok(w, quest) for w in must_words) if quest else 0
+        # "3 of a kind": the same tower/harvester word three times. A property of the combo, not
+        # of one word, so it gets pinned triples instead of the quest-required searches.
+        triple = quest == "kind3"
+        if triple:
+            quest_sigs = frozenset(s for s in sigs if (self.sig_counts[s] * 3 <= rack).all() and
+                                   any(set(self.pos_of.get(w, "")) & {"T", "H"} for w in self.allowed_words(s, flt)))
+        qreq = frozenset() if triple else quest_sigs   # combos must contain one of these
         prefer = bool(flt.prefer or flt.effects)
         pref_sigs = frozenset(s for s in sigs if any(self.preferred(w, flt) for w in self.allowed_words(s, flt))) \
             if prefer else frozenset()
@@ -251,7 +270,7 @@ class Lexicon:
         ]
 
         # sorts that count words of some kind: which words count
-        target = {"vowels": vowel_sigs, "quest": quest_sigs if loose else frozenset(),
+        target = {"vowels": vowel_sigs, "quest": qreq if loose else frozenset(),
                   "most": frozenset(sigs.tolist()) if loose else frozenset()}.get(sort, frozenset())
         if prefer and not target:   # otherwise aim the extra searches at preferred-type words
             target = pref_sigs
@@ -311,23 +330,26 @@ class Lexicon:
             cands = sorted(sigs.tolist(), key=lambda s: (-self.sig_score[s], -self.sig_len[s]))
         elif sort == "longest" and loose:
             cands = sorted(sigs.tolist(), key=lambda s: (-self.sig_len[s], -self.sig_score[s]))
+        if triple:   # pin each of the best triples and solve the rest
+            for s in sorted(quest_sigs, key=lambda s: (-self.sig_len[s], -self.sig_score[s]))[:12]:
+                prefixes.append((int(s),) * 3)
         for s in cands[:12]:
             rack2 = rack - self.sig_counts[s]
             fit = (self.sig_counts[sigs] <= rack2).all(axis=1)
-            q = quest_sigs if (quest and not pinned_q and quest_sigs and s not in quest_sigs) else None
+            q = qreq if (quest and not pinned_q and qreq and s not in qreq) else None
             pin_searches.append(_Search(self, rack2, np.minimum(allowed_left, rack2), sigs[fit], slack,
                                         quest=q, prefix=(int(s),)))
         for p in prefixes:
             rack2 = rack - self.sig_counts[list(p)].sum(axis=0)
             fit = (self.sig_counts[sigs] <= rack2).all(axis=1)
-            q = quest_sigs if (quest and not pinned_q and quest_sigs and not set(p) & quest_sigs) else None
+            q = qreq if (quest and not pinned_q and qreq and not set(p) & qreq) else None
             pin_searches.append(_Search(self, rack2, np.minimum(allowed_left, rack2), sigs[fit], slack,
                                         quest=q, prefix=tuple(int(s) for s in p)))
         if target:
             # combos made only of target words (for "most", only of the shortest words), then
             # target-first in general. Shuffled restarts, since one long pass only varies the
             # last few words. With `loose`, leaving a few more letters can fit more target words.
-            q = quest_sigs if (quest and not pinned_q and quest_sigs) else None
+            q = qreq if (quest and not pinned_q and qreq) else None
             shortest = min(int(self.sig_len[s]) for s in target)
             most = sort == "most" and loose and not prefer
             only = np.array([s for s in sigs.tolist()
@@ -344,8 +366,8 @@ class Lexicon:
         # quest combos show up even when they leave more letters over than the overall best.
         free = _Search(self, rack, allowed_left, sigs, slack)
         searches = [free]
-        if quest and not pinned_q and quest_sigs:
-            searches.insert(0, _Search(self, rack, allowed_left, sigs, slack, quest=quest_sigs))
+        if quest and not pinned_q and qreq:
+            searches.insert(0, _Search(self, rack, allowed_left, sigs, slack, quest=qreq))
         # same for preferred types: combos that must contain at least one
         if prefer and not pinned_p and pref_sigs:
             searches.insert(0, _Search(self, rack, allowed_left, sigs, slack, quest=pref_sigs))
@@ -372,7 +394,10 @@ class Lexicon:
         if loose:
             sols = [s for s in sols if s["n"]] or sols   # "use nothing" is no suggestion
         for s in sols:
-            s["nq"] = pinned_q + sum(1 for sig in s["key"] if sig in quest_sigs)
+            if triple:   # how many words appear three times
+                s["nq"] = sum(1 for sig in set(s["key"]) if sig in quest_sigs and s["key"].count(sig) >= 3)
+            else:
+                s["nq"] = pinned_q + sum(1 for sig in s["key"] if sig in quest_sigs)
             s["np"] = pinned_p + sum(1 for sig in s["key"] if sig in pref_sigs)
             s["nv"] = sum(1 for sig in s["key"] if sig in vowel_sigs)
             s["best"] = max((int(self.sig_score[sig]) for sig in s["key"]), default=0)
@@ -446,7 +471,12 @@ class Lexicon:
             groups = []
             for sig in s["key"]:
                 ws = sorted(self.allowed_words(sig, flt), key=word_order)
-                groups.append([self.word_info(w, quest) for w in ws])
+                infos = [self.word_info(w, quest) for w in ws]
+                if triple and sig in quest_sigs and s["key"].count(sig) >= 3:
+                    for i in infos:   # the tripled word (a tower or harvester) is the quest word
+                        i["q"] = bool(set(i["p"]) & {"T", "H"})
+                    infos.sort(key=lambda i: not i["q"])
+                groups.append(infos)
             out.append({"groups": groups, "left": s["left"], "left_n": s["left_n"], "n": s["n"],
                         "score": s["score"], "longest": s["longest"], "nq": s["nq"],
                         "nv": s["nv"], "best": s["best"], "np": s["np"],

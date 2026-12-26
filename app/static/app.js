@@ -654,6 +654,9 @@ async function loadDicts() {
   // the cursed-word quest needs the game's cursed_words.txt
   if (r.cursed) $("#quest-cursed").hidden = false;
   else $("#quest-cursed").remove();
+  // "3 of a kind" needs unit types, so the game's list
+  if (DICTS.some(d => d.game)) $("#quest-kind3").hidden = false;
+  else $("#quest-kind3").remove();
 }
 $("#dict").addEventListener("change", () => { syncDictMode(); save(); if (clean($("#letters").value)) go(); });
 
