@@ -104,7 +104,7 @@ def build(lex, make_filters, board: dict, prefs: dict, time_limit: float = 5.0) 
     pl = planner.Planner(lex, flt, flt.quest if flt.quest != "kind3" else "",
                          rv if rv in solver.VOWELS else "", lv["banned"], lv["no_dupes"], minted)
     res = pl.plan(rack, letters_only(board.get("staged", ""))[:15], lv["forced"], time_limit,
-                  can_reroll=can_reroll)
+                  can_reroll=can_reroll, rank=prefs.get("plan_rank") or "quest")
     if not res["plans"]:
         return None
     top = res["plans"][0]

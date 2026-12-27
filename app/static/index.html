@@ -205,6 +205,10 @@
     <div id="plan-box" class="panel plan-box hidden">
       <div class="plan-opts">
         <b>Best use of letters</b>
+        <select id="plan-rank" title="How plans are ranked (also used for the advice sent to Magic Wand)">
+          <option value="quest">quest words first</option>
+          <option value="points">most points</option>
+        </select>
         <label class="chip" title="Relic: tiles worth 2+ points aren't rerolled"><input type="checkbox" id="plan-minted"> minted relic</label>
         <label class="chip" title="Level rule: every word you make rerolls the rest of your rack"><input type="checkbox" id="plan-forced"> every word rerolls the rest</label>
         <label class="chip" title="Tiles already in the active word: a reroll keeps them">staged <input id="plan-staged" class="need-in" maxlength="15" spellcheck="false"></label>

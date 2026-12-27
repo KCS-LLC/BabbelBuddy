@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
@@ -44,7 +44,8 @@ function sendPrefs() {
                   harv: f.harv, exclude_nouns: f.exclude_nouns, min_len: f.min_len, max_len: f.max_len,
                   restrict: f.restrict, need: f.need, tinit: f.tinit || "", tlen: f.tlen || "", mlen: f.mlen || "",
                   minted: $("#plan-minted").checked, mystery_def: mystery?.definition || "",
-                  mystery_guess: clean($("#mystery-guess").value), mystery_auto: $("#mystery-auto").checked};
+                  mystery_guess: clean($("#mystery-guess").value), mystery_auto: $("#mystery-auto").checked,
+                  plan_rank: $("#plan-rank").value};
     fetch("/api/prefs", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)}).catch(() => {});
   }, 800);
 }
@@ -1162,7 +1163,8 @@ async function planGo() {
   const body = {letters, ...filterParams(), time_limit: +$("#time_limit").value,
                 staged: clean($("#plan-staged").value), minted: $("#plan-minted").checked,
                 forced: $("#plan-forced").checked, ...rackRules,
-                can_reroll: rackOre == null || rackRules.reroll_cost <= rackOre};
+                can_reroll: rackOre == null || rackRules.reroll_cost <= rackOre,
+                rank: $("#plan-rank").value};
   let d;
   try {
     const r = await fetch("/api/plan", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
@@ -1175,7 +1177,8 @@ async function planGo() {
   const q = activeQuest() && activeQuest() !== "kind3";
   out.append(el("div", "hint", "Value = letter points × length (the unit's stat budget). " +
     "\"After\" is the average from one free reroll of the tiles left, played as well as a quick search can." +
-    (q ? ` Plans with more ${questLabel()} words come first.` : "") +
+    (q ? (body.rank === "points" ? ` Ranked by points; ★ marks ${questLabel()} words.`
+                                 : ` Plans with more ${questLabel()} words come first.`) : "") +
     (body.can_reroll ? (rackRules.reroll_cost ? ` Note: your next reroll costs ${rackRules.reroll_cost} ore.` : "")
       : ` You can't afford a reroll (${rackRules.reroll_cost} ore, you have ${rackOre}), so no plan rerolls.`)));
   d.plans.forEach((p, i) => {
@@ -1198,6 +1201,7 @@ async function planGo() {
 $("#plan-go").onclick = planGo;
 $("#plan-close").onclick = () => $("#plan-box").classList.add("hidden");
 $$("#plan-minted, #plan-forced").forEach(c => c.addEventListener("change", () => { sendPrefs(); planGo(); }));
+$("#plan-rank").addEventListener("change", () => { save(); planGo(); });
 $("#board-go").onclick = boardCheck;
 $("#board-load").onclick = boardLoad;
 $("#board-in").addEventListener("input", save);

@@ -132,8 +132,9 @@ class Planner:
 
     # ---------- plans ----------
     def plan(self, rack: str, staged: str = "", forced: bool = False, time_limit: float = 6.0,
-             can_reroll: bool = True) -> dict:
-        """Plans ranked by quest words now, then value now + expected value after one reroll.
+             can_reroll: bool = True, rank: str = "quest") -> dict:
+        """Plans ranked by quest words now, then value now + expected value after one reroll
+        (rank="points": by value alone).
         `forced`: the level rerolls the rest of the rack after every word (so one word, then reroll).
         `can_reroll`: False when the player can't afford a reroll."""
         t0 = time.monotonic()
@@ -160,7 +161,8 @@ class Planner:
             now = sum(value(w) for w in words)
             q = sum(solver.quest_ok(w, self.quest) for w in words) if self.quest else 0
             plans.append({"words": list(words), "now": now, "q": q, "left": left})
-        plans.sort(key=lambda p: (-p["q"], -p["now"]))
+        by_q = rank != "points"
+        plans.sort(key=lambda p: (-p["q"] if by_q else 0, -p["now"]))
         plans = plans[:60]
         # what one free reroll is worth after each; and keeping (staging) high-point tiles
         out = []
@@ -185,7 +187,7 @@ class Planner:
                 out.append({**p, "keep": own, "reroll": len(rest), "after": round(exp, 1),
                             "clear": round(clear, 2), "total": round(p["now"] + exp, 1)})
         # also: no reroll at all (play the most now, keep the rest)
-        out.sort(key=lambda p: (-p["q"], -p["total"]))
+        out.sort(key=lambda p: (-p["q"] if by_q else 0, -p["total"]))
         res, seen = [], set()
         for p in out:
             key = (tuple(p["words"]), p["keep"])

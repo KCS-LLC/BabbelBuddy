@@ -209,6 +209,7 @@ class PlanReq(SolveReq):
     minted: bool = False     # relic: tiles worth 2+ points survive a reroll
     forced: bool = False     # level rule: every word rerolls the rest of the rack
     can_reroll: bool = True  # False when the player can't afford a reroll
+    rank: str = Field("quest", pattern="^(quest|points)$")   # quest words first, or most points
 
 
 @app.post("/api/plan")
@@ -225,7 +226,7 @@ def plan(req: PlanReq):
     pl = planner.Planner(lex, flt, quest, rv if rv in solver.VOWELS else "", letters_only(req.banned),
                          req.no_dupes, req.minted)
     return pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
-                   can_reroll=req.can_reroll)
+                   can_reroll=req.can_reroll, rank=req.rank)
 
 
 @app.get("/api/meta")
@@ -390,6 +391,7 @@ class Prefs(BaseModel):
     mystery_def: str = Field("", max_length=600)
     mystery_guess: str = Field("", max_length=15)
     mystery_auto: bool = False
+    plan_rank: str = Field("quest", pattern="^(quest|points)$")
 
 
 @app.post("/api/prefs")
