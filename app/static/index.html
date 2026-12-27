@@ -276,6 +276,18 @@
     </section>
     <section class="panel tools side" id="meta-tools">
       <h2>Meta word <small>buildings in a line whose initials spell a word</small></h2>
+      <div id="mp-box" class="hidden">
+        <div class="inline">
+          <b>Plan from the map</b>
+          <select id="mp-max" title="Most new buildings a plan may need (about 2 a wave)">
+            <option value="3">up to 3 new</option><option value="4">up to 4 new</option><option value="6" selected>up to 6 new</option>
+            <option value="8">up to 8 new</option><option value="10">up to 10 new</option>
+          </select>
+          <button id="mp-go" class="link">refresh</button>
+        </div>
+        <canvas id="mp-map" class="mp-map" width="440" height="200"></canvas>
+        <div id="mp-out"></div>
+      </div>
       <div class="inline meta-in">
         <input id="meta-line" class="letters-in" placeholder="line so far, e.g. F?RMA" autocomplete="off" maxlength="15">
         <select id="meta-min" title="Minimum word length">

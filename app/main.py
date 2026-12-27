@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 import classes
 import game
 import advice
+import metaplan as metaplan_mod
 import planner
 import solver
 from solver import (MIN_LEN, QUESTS, Filters, Lexicon, letters_only, read_tsv, restriction_key_ok,
@@ -280,6 +281,9 @@ class Building(BaseModel):
     word: str = Field("", max_length=40)
     modifiers: list[str] = Field([], max_length=6)
     starting: bool = False   # brought into the level (for "Starting towers can only hold one mod")
+    x: int | None = Field(None, ge=-1, le=1000)   # map anchor (bottom-left cell, y up), for meta words
+    y: int | None = Field(None, ge=-1, le=1000)
+    locked: bool = False     # placed before a wave started: can't move any more
 
 
 class Mystery(BaseModel):
@@ -296,7 +300,15 @@ class Held(BaseModel):
     starting: bool = False
 
 
+class Grid(BaseModel):
+    """The level's map: rows top to bottom, "." = open buildable ground."""
+    w: int = Field(0, ge=0, le=200)
+    h: int = Field(0, ge=0, le=200)
+    cells: list[str] = Field([], max_length=200)
+
+
 class BoardUpload(BaseModel):
+    grid: Grid | None = None
     mystery: list[Mystery] = Field([], max_length=10)   # open mystery-word quests
     inventory: list[Held] = Field([], max_length=200)   # held, not placed
     staged: str = Field("", max_length=20)        # tiles in the active word (kept by a reroll)
@@ -412,6 +424,40 @@ def get_board():
             return json.load(f)
     except (OSError, ValueError):
         return {}
+
+
+_meta_planners: dict = {}
+
+
+@app.get("/api/metaplan")
+def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, le=15)):
+    """Meta word plans for the last board Magic Wand sent (needs its map and building positions)."""
+    if not MAGIC_WAND:
+        raise HTTPException(404, "Not Found")
+    board = read_json(BOARD_FILE) or {}
+    grid = board.get("grid") or {}
+    if not grid.get("w") or not grid.get("cells"):
+        return {"grid": None, "plans": [], "active": []}
+    if "game" not in DICT_IDS:
+        raise HTTPException(400, "Meta word plans need the game's units.json in game/")
+    lex = get_lex("game")
+    skip = blocked() | GAME_BLACKLIST
+    key = (id(lex), skip)
+    mp = _meta_planners.get(key)
+    if mp is None:
+        _meta_planners.clear()
+        mp = _meta_planners[key] = metaplan_mod.MetaPlanner(lex, skip, solver.CURSED)
+    buildings = [b for b in (board.get("towers") or []) + (board.get("harvesters") or [])]
+    m = metaplan_mod.Map(grid, buildings)
+    held = [h["word"] for h in board.get("inventory") or [] if h.get("kind") in ("TOWER", "HARVESTER")]
+    lv = advice.level_rules(board.get("restrictions") or [], board)
+    relics = [str(r).lower() for r in board.get("relics") or []]
+    res = mp.plan(m, held, letters_only(board.get("rack", "")), lv["tinit"], "mirrored" in relics, limit, max_new,
+                  any(re.search(r"only one vowel", r, re.I) for r in board.get("restrictions") or []))
+    return {"grid": {"w": m.w, "h": m.h, "cells": grid.get("cells")},
+            "buildings": [{"x": b.get("x"), "y": b.get("y"), "c": b["word"][0].upper(), "word": b["word"].upper(),
+                           "locked": bool(b.get("locked"))} for b in m.at.values()],
+            "held": held, **res}
 
 
 class EvalReq(BaseModel):

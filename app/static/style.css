@@ -221,3 +221,16 @@ main.layout { max-width: none; padding: .75rem 1rem; align-items: start;
 .col-left select { max-width: 100%; }
 .meta-in { flex-wrap: nowrap; }
 .meta-in .letters-in { flex: 1; width: auto; min-width: 0; }
+
+/* meta word plan from Magic Wand's map */
+#mp-box { margin-bottom: .8rem; padding-bottom: .6rem; border-bottom: 1px solid var(--line); }
+.mp-map { width: 100%; height: auto; margin: .4rem 0; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; image-rendering: pixelated; }
+.mp-row { display: block; width: 100%; text-align: left; padding: .3rem .4rem; margin: .2rem 0; }
+.mp-row.sel { border-color: var(--accent); }
+.mp-row .w { font-family: ui-monospace, monospace; font-weight: 700; letter-spacing: .08em; }
+.mp-row .placed { color: var(--muted); }
+.mp-row .held { color: #7ee787; }
+.mp-row .rack { color: var(--accent); }
+.mp-row .later { color: var(--accent2); }
+.mp-row small { color: var(--muted); }
+.mp-next { margin-top: .2rem; font-size: .85rem; }

@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
@@ -831,6 +831,7 @@ $("#block-word").addEventListener("keydown", e => { if (e.key === "Enter") $("#b
     $("#wand-live").checked = localStorage.getItem("babble-live") === "1";
     wandPoll();
     sendPrefs();
+    mpGo();
   }
 })();
 
@@ -1146,6 +1147,7 @@ async function boardLoad(given) {
   notes.push(el("div", "hint", `From Magic Wand${d.level ? ` (level ${d.level})` : ""}, ${d.received_at || ""}${qs.length ? ` · quests: ${[...new Set(qs)].join(" · ")}` : ""}` +
     (d.rack ? "" : " · rack empty (mid-wave), so your letters were kept")));
   out.prepend(...notes.reverse());
+  mpGo();
   if (clean($("#letters").value)) {   // re-run the searches with the level's rules
     go();
     if (!$("#plan-box").classList.contains("hidden")) planGo();
@@ -1198,6 +1200,100 @@ async function planGo() {
     out.append(row);
   });
 }
+// ---------- meta word plan from Magic Wand's map ----------
+let mpData = null, mpSel = 0, mpSeq = 0;
+const MP_COLORS = {placed: "#8b92a5", held: "#7ee787", rack: "#e3b341", later: "#6cb6ff"};
+async function mpGo() {
+  if ($("#wand").classList.contains("hidden")) return;
+  const seq = ++mpSeq;
+  let d;
+  try { d = await (await fetch("/api/metaplan?max_new=" + $("#mp-max").value, {cache: "no-store"})).json(); } catch { d = null; }
+  if (seq !== mpSeq) return;
+  const box = $("#mp-box");
+  box.classList.toggle("hidden", !d?.grid);
+  if (!d?.grid) { mpData = null; return; }
+  const same = mpData?.plans?.[mpSel] && d.plans[mpSel]?.word === mpData.plans[mpSel].word;
+  mpData = d;
+  if (!same) mpSel = 0;
+  mpRender();
+}
+function mpPlace(p) {   // where each letter comes from, in the order to place them
+  const order = {held: 0, rack: 1, later: 2};
+  return p.cells.filter(c => c.have !== "placed").sort((a, b) => order[a.have] - order[b.have]);
+}
+function mpRender() {
+  const d = mpData, out = $("#mp-out");
+  out.replaceChildren();
+  if (d.active.length) out.append(el("div", "hint ok", "Meta words now: " +
+    d.active.map(a => `${a.word} (${a.dir}, ~${a.gain})`).join(" · ")));
+  if (!d.plans.length) out.append(el("div", "hint", "No line on the map can make a meta word with that many new buildings."));
+  const held = [...d.held];
+  d.plans.forEach((p, i) => {
+    const b = el("button", "mp-row" + (i === mpSel ? " sel" : ""));
+    const w = el("span", "w");
+    p.cells.forEach(c => w.append(el("span", c.have, c.c)));
+    const at = p.cells[0];
+    b.append(w, el("small", null, ` ${p.dir === "row" ? "row" : "column"}${p.fresh ? " on open ground" : ` from ${at.x},${at.y}`}` +
+      ` · gain ~${p.gain} · ${p.new} new` + (p.replaces.length ? ` · replaces ${p.replaces.join(", ")}` : "") +
+      (p.breaks.length ? ` · breaks ${p.breaks.join(", ")}` : "")));
+    if (i === mpSel) {
+      const pool = [...held];
+      const take = c => { const k = pool.findIndex(h => h[0].toUpperCase() === c); return k < 0 ? c : pool.splice(k, 1)[0].toUpperCase(); };
+      const steps = mpPlace(p).map(c => {
+        const from = c.have === "held" ? `${take(c.c)} from inventory`
+          : c.have === "rack" ? `${c.word} (spell it now)` : `a building starting with ${c.c}, later`;
+        return `${c.c} at ${c.x},${c.y}: ${from}`;
+      });
+      b.append(el("div", "mp-next", "Place: " + steps.join(" · ")));
+    }
+    b.onclick = () => { mpSel = i; mpRender(); };
+    out.append(b);
+  });
+  out.append(el("div", "hint", "Gray: placed · green: in inventory · gold: your rack can spell it now · blue: build later. " +
+    "Buildings lock when a wave starts, so put each one on its planned cell. Gain ≈ half the word's stat budget for each building in the line. " +
+    "Doesn't weigh how well a cell defends: check the spot is useful for that building."));
+  mpDraw();
+}
+function mpDraw() {
+  const d = mpData, cv = $("#mp-map"), g = d.grid;
+  const p = d.plans[mpSel];
+  // zoom to the buildings and the chosen plan, with a margin
+  const pts = [...d.buildings, ...(p ? p.cells : [])];
+  let x0 = 0, x1 = g.w, y0 = 0, y1 = g.h;   // y up
+  if (pts.length) {
+    x0 = Math.max(0, Math.min(...pts.map(q => q.x)) - 6); x1 = Math.min(g.w, Math.max(...pts.map(q => q.x)) + 8);
+    y0 = Math.max(0, Math.min(...pts.map(q => q.y)) - 6); y1 = Math.min(g.h, Math.max(...pts.map(q => q.y)) + 8);
+    const minW = 30;   // not too zoomed in
+    if (x1 - x0 < minW) { const c = (x0 + x1) / 2; x0 = Math.max(0, Math.floor(c - minW / 2)); x1 = Math.min(g.w, x0 + minW); }
+  }
+  const px = Math.max(4, Math.min(20, Math.floor(440 / (x1 - x0))));
+  cv.width = (x1 - x0) * px; cv.height = (y1 - y0) * px;
+  const ctx = cv.getContext("2d");
+  const fill = {".": "#2a2f3b", "~": "#1f3a5a", "#": "#0d0f13"};
+  const cx = x => (x - x0) * px, cy = y => (y1 - 1 - y) * px;   // cell (x, y) -> canvas top-left
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    ctx.fillStyle = fill[g.cells[g.h - 1 - y]?.[x]] || "#3a3030"; ctx.fillRect(cx(x), cy(y), px, px);
+  }
+  const box = (x, y) => [cx(x), cy(y + 1), 2 * px, 2 * px];   // anchor = bottom-left, y up
+  const letter = (c, x, y, color) => {
+    ctx.fillStyle = color; ctx.font = `bold ${Math.floor(px * 1.3)}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(c, cx(x) + px, cy(y + 1) + px);
+  };
+  d.buildings.forEach(b => {
+    ctx.fillStyle = b.locked ? "#4a5068" : "#5d6684"; ctx.fillRect(...box(b.x, b.y));
+    letter(b.c, b.x, b.y, "#e6e8ee");
+  });
+  if (!p) return;
+  ctx.lineWidth = Math.max(1, px / 5);
+  p.cells.forEach(c => {
+    const [bx, by, bw, bh] = box(c.x, c.y);
+    ctx.strokeStyle = MP_COLORS[c.have]; ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+    if (c.have !== "placed") letter(c.c, c.x, c.y, MP_COLORS[c.have]);
+  });
+}
+$("#mp-go").onclick = mpGo;
+$("#mp-max").addEventListener("change", () => { save(); mpGo(); });
+
 $("#plan-go").onclick = planGo;
 $("#plan-close").onclick = () => $("#plan-box").classList.add("hidden");
 $$("#plan-minted, #plan-forced").forEach(c => c.addEventListener("change", () => { sendPrefs(); planGo(); }));

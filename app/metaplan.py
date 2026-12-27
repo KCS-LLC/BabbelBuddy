@@ -1,0 +1,312 @@
+"""Meta word plans: lines of buildings on the map whose initials could spell a word, with the
+cell for each letter still missing.
+
+Game rules (from the game's code, via the Magic Wand session; not play-tested):
+- Rows read left to right, columns top to bottom (relic "mirrored": also backwards).
+- Every building covers 2x2 cells and is placed by its bottom-left cell (its anchor). Neighbours
+  in a line are exactly 2 cells apart in the same row or column: no gaps, no half offsets.
+- The letter is the first letter of the base word. Towers and harvesters count, starting ones too.
+- 3+ letters, and the whole unbroken line must be the word: a building touching either end
+  breaks it. The word must be in units.json (not blacklisted) or a cursed word.
+- Each building in the line gets 50% of the word's bonus over its kind's plain default, so the
+  gain is roughly half the word's stat budget for every building in the line.
+- A building can be in one row word and one column word.
+- Buildings lock when a wave starts, so a plan has to fix every cell when its building is placed.
+
+Coordinates: x to the right, y up, (0,0) at the bottom left. The upload's grid lists rows top
+to bottom: "." open ground, anything else can't be built on.
+"""
+from __future__ import annotations
+
+import json
+import time
+
+import numpy as np
+
+from planner import WEIGHTS
+
+SCORES = {**dict.fromkeys("AEIOULNSTR", 1), **dict.fromkeys("DG", 2), **dict.fromkeys("BCMP", 3),
+          **dict.fromkeys("FHVWY", 4), "K": 5, **dict.fromkeys("JX", 8), **dict.fromkeys("QZ", 10)}
+MAX_LINE = 15
+# effort to get a new building with a given first letter: common letters are easy to start a
+# word with, rare ones can take waves
+LETTER_COST = {c: (1.0 if w >= 4 else 2.0 if w >= 2 else 4.0) for c, w in WEIGHTS.items()}
+HELD_COST = 0.0    # a building in inventory: place it
+RACK_COST = 0.3    # one building the rack can spell now (the rack makes one at a time)
+
+
+def budget(lex, w: str) -> float:
+    try:
+        return float(json.loads(lex.units[w]).get("budget") or 0)
+    except (KeyError, ValueError, TypeError):
+        return float(sum(SCORES.get(c, 0) for c in w) * len(w) * 2.1)
+
+
+class Map:
+    """The board's buildable cells and the buildings on them, by anchor."""
+
+    def __init__(self, grid: dict, buildings: list[dict]):
+        self.w = int(grid.get("w") or 0)
+        rows = [str(r) for r in grid.get("cells") or []]
+        self.h = int(grid.get("h") or len(rows))
+        self.open = np.zeros((self.w, self.h), dtype=bool)
+        for i, row in enumerate(rows[: self.h]):
+            y = self.h - 1 - i                       # first string = top row
+            for x, ch in enumerate(row[: self.w]):
+                self.open[x, y] = ch == "."
+        self.taken = np.zeros((self.w, self.h), dtype=bool)
+        self.at: dict[tuple[int, int], dict] = {}   # anchor -> building
+        for b in buildings:
+            x, y = b.get("x"), b.get("y")
+            if x is None or y is None or not b.get("word"):
+                continue
+            self.at[(x, y)] = b
+            self.taken[max(0, x):max(0, x + 2), max(0, y):max(0, y + 2)] = True
+
+    def free(self, x: int, y: int) -> bool:
+        if x < 0 or y < 0 or x + 2 > self.w or y + 2 > self.h:
+            return False
+        return bool(self.open[x:x + 2, y:y + 2].all() and not self.taken[x:x + 2, y:y + 2].any())
+
+    def letter(self, x: int, y: int) -> str:
+        b = self.at.get((x, y))
+        return b["word"][0].upper() if b else ""
+
+    def lines(self):
+        """Every run of usable spots in a row (left to right) or column (top to bottom):
+        lists of anchors, each a building or a free spot."""
+        for horiz in (True, False):
+            outer = range(self.h - 1) if horiz else range(self.w - 1)
+            for o in outer:
+                for parity in (0, 1):
+                    if horiz:
+                        spots = [(x, o) for x in range(parity, self.w - 1, 2)]
+                    else:
+                        top = self.h - 2 - parity
+                        spots = [(o, y) for y in range(top, -1, -2)]
+                    run = []
+                    for s in spots + [None]:
+                        if s is not None and (s in self.at or self.free(*s)):
+                            run.append(s)
+                            continue
+                        if len(run) >= 3:
+                            yield horiz, run
+                        run = []
+
+
+class MetaPlanner:
+    def __init__(self, lex, skip: set[str], cursed: set[str], min_len: int = 3):
+        self.lex = lex
+        words = [w for w in lex.words if 3 <= len(w) <= MAX_LINE and w not in skip]
+        words += [w for w in cursed if 3 <= len(w) <= MAX_LINE and w not in skip and w not in lex.pos_of]
+        self.by_len: dict[int, tuple[list[str], np.ndarray, np.ndarray]] = {}
+        for n in range(3, MAX_LINE + 1):
+            ws = sorted({w for w in words if len(w) == n})
+            if not ws:
+                continue
+            arr = np.array([[ord(c) - 65 for c in w] for w in ws], dtype=np.int8)
+            gain = np.array([budget(lex, w) * n * 0.5 for w in ws], dtype=np.float32)
+            self.by_len[n] = (ws, arr, gain)
+        # buildings (towers, harvesters) the rack might spell, for "build now"
+        self.build_words = [w for w, p in zip(lex.words, lex.pos) if p in ("T", "H")
+                            and len(w) >= min_len and w not in skip]
+        self.build_counts = np.array([[w.count(chr(65 + i)) for i in range(26)] for w in self.build_words],
+                                     dtype=np.int16) if self.build_words else np.zeros((0, 26), np.int16)
+        self.build_budget = np.array([budget(lex, w) for w in self.build_words], dtype=np.float32)
+        self.build_init = np.array([ord(w[0]) - 65 for w in self.build_words], dtype=np.int8)
+
+    def rack_builds(self, rack: str, tinit: str = "") -> dict[str, str]:
+        """For each first letter: the best building word the rack can spell now."""
+        if not rack or not len(self.build_words):
+            return {}
+        have = np.zeros(26, dtype=np.int16)
+        for c in rack:
+            have[ord(c) - 65] += 1
+        ok = (self.build_counts <= have).all(axis=1)
+        out: dict[str, str] = {}
+        for i in np.flatnonzero(ok)[np.argsort(-self.build_budget[ok], kind="stable")]:
+            w = self.build_words[i]
+            if w[0] not in out and not (w[0] in tinit and self.lex.pos_of.get(w) == "T"):
+                out[w[0]] = w
+        return out
+
+    def plan(self, m: Map, held: list[str], rack: str = "", tinit: str = "", mirrored: bool = False,
+             limit: int = 10, max_new: int = 6, one_vowel: bool = False, time_limit: float = 3.0) -> dict:
+        t0 = time.monotonic()
+        active = self.active(m, mirrored)
+        in_active = {}   # anchor -> (direction, word) of each building already in a meta word
+        for a in active:
+            for c in a["cells"]:
+                in_active[(c["x"], c["y"], a["dir"])] = a
+        builds = self.rack_builds(rack, tinit)
+        held_letters = [w[0].upper() for w in held if w]
+        # tower initials already used, on "start with different letters" levels: harvesters only
+        self.cost = cost = np.array([LETTER_COST.get(chr(65 + i), 1.0) * (2.0 if chr(65 + i) in tinit else 1.0)
+                                     for i in range(26)], dtype=np.float32)
+        if one_vowel:   # "each wave only one vowel is offered": a vowel building waits for its wave
+            for c in "AEIOU":
+                cost[ord(c) - 65] = max(cost[ord(c) - 65], 2.5)
+        quick = cost.copy()   # a first pass, before counting how many of each letter are in hand
+        for c in set(held_letters):
+            quick[ord(c) - 65] = HELD_COST
+        cands = []
+        seen_pat: dict[tuple, list] = {}
+        for horiz, run in m.lines():
+            if time.monotonic() - t0 > time_limit:
+                break
+            n_run = len(run)
+            for i in range(n_run):
+                if i > 0 and run[i - 1] in m.at:      # a building before it would join the line
+                    continue
+                for j in range(i + 3, min(n_run, i + MAX_LINE) + 1):
+                    if j < n_run and run[j] in m.at:   # nor one after it
+                        continue
+                    spots = run[i:j]
+                    pat = tuple(m.letter(*s) for s in spots)
+                    if sum(not c for c in pat) > max_new:
+                        break    # longer ones need even more new buildings
+                    best = seen_pat.get(pat)
+                    if best is None:
+                        best = self.match(pat, quick, mirrored)
+                        seen_pat[pat] = best
+                    for w, gain, effort, rev in best:
+                        cands.append((horiz, spots, w, gain, effort, rev))
+        # score: what the line gains (less any meta word it replaces), per unit of effort
+        out = []
+        dirs = {True: "row", False: "col"}
+        for horiz, spots, w, gain, effort, rev in cands:
+            d = dirs[horiz]
+            letters = w[::-1] if rev else w
+            replaced = {id(in_active[(x, y, d)]): in_active[(x, y, d)] for x, y in spots if (x, y, d) in in_active}
+            if any(a["word"] == w and len(a["cells"]) == len(spots) for a in replaced.values()):
+                continue   # already built
+            gain_net = gain - sum(a["gain"] for a in replaced.values())
+            if gain_net <= 0:
+                continue
+            effort = self.effort([c for c, s in zip(letters, spots) if s not in m.at], held_letters, builds)[0]
+            breaks = [a["word"] for a in self.broken(m, spots, horiz, active)]
+            out.append({"word": w, "dir": d, "rev": rev, "spots": spots, "letters": letters,
+                        "gain": round(gain_net), "effort": round(effort, 1), "breaks": breaks,
+                        "replaces": [a["word"] for a in replaced.values()],
+                        "score": gain_net / (1 + effort) * (0.5 if breaks else 1.0)})
+        out.sort(key=lambda p: -p["score"])
+        plans, seen, per_line = [], set(), {}
+        for p in out:
+            fresh = not any(s in m.at for s in p["spots"])
+            # a line on empty ground is the same plan wherever it goes: list it once
+            key = (p["word"], p["dir"]) if fresh else (p["word"], p["dir"], p["spots"][0])
+            line = ("fresh", p["dir"]) if fresh else (p["dir"], p["spots"][0], len(p["spots"]))
+            if key in seen or per_line.get(line, 0) >= 2:   # at most 2 words for the same spots
+                continue
+            seen.add(key)
+            per_line[line] = per_line.get(line, 0) + 1
+            plans.append(self.detail(m, p, held_letters, builds))
+            if len(plans) == limit:
+                break
+        return {"active": active, "plans": plans, "elapsed": round(time.monotonic() - t0, 2)}
+
+    def match(self, pat: tuple, cost: np.ndarray, mirrored: bool, k: int = 8) -> list:
+        """The best few words for a line pattern ("" = empty spot): (word, gain, effort, reversed)."""
+        n = len(pat)
+        if n not in self.by_len:
+            return []
+        ws, arr, gain = self.by_len[n]
+        res = []
+        for rev in ((False, True) if mirrored else (False,)):
+            p = pat[::-1] if rev else pat
+            ok = np.ones(len(ws), dtype=bool)
+            empty = []
+            for i, c in enumerate(p):
+                if c:
+                    ok &= arr[:, i] == ord(c) - 65
+                else:
+                    empty.append(i)
+            idx = np.flatnonzero(ok)
+            if not len(idx):
+                continue
+            effort = cost[arr[idx][:, empty]].sum(axis=1) if empty else np.zeros(len(idx), np.float32)
+            score = gain[idx] / (1 + effort)
+            for t in idx[np.argsort(-score)[:k]] if len(idx) > k else idx:
+                e = float(cost[arr[t, empty]].sum()) if empty else 0.0
+                res.append((ws[t], float(gain[t]), e, rev))
+        return res
+
+    def effort(self, new: list[str], held_letters: list[str], builds: dict[str, str]):
+        """Effort to fill the new spots, and where each letter comes from: inventory first
+        (each held building once), then the rack for the hardest letter it can start, then later."""
+        pool = list(held_letters)
+        src = []
+        for c in new:
+            if c in pool:
+                pool.remove(c)
+                src.append("held")
+            else:
+                src.append("later")
+        later = [k for k, s in enumerate(src) if s == "later" and new[k] in builds]
+        if later:
+            k = max(later, key=lambda k: self.cost[ord(new[k]) - 65])
+            src[k] = "rack"
+        total = sum(HELD_COST if s == "held" else RACK_COST if s == "rack" else float(self.cost[ord(c) - 65])
+                    for c, s in zip(new, src))
+        return total, src
+
+    def detail(self, m: Map, p: dict, held_letters: list[str], builds: dict[str, str]) -> dict:
+        """Each spot of a plan: placed already, from inventory, buildable from the rack now, or later."""
+        new = [c for c, s in zip(p["letters"], p["spots"]) if s not in m.at]
+        src = iter(self.effort(new, held_letters, builds)[1])
+        cells = []
+        for (x, y), c in zip(p["spots"], p["letters"]):
+            b = m.at.get((x, y))
+            if b:
+                cells.append({"x": x, "y": y, "c": c, "have": "placed", "word": b["word"].upper(),
+                              "locked": bool(b.get("locked"))})
+                continue
+            s = next(src)
+            cells.append({"x": x, "y": y, "c": c, "have": s, **({"word": builds[c]} if s == "rack" else {})})
+        need = [c for c in cells if c["have"] != "placed"]
+        return {"word": p["word"], "dir": p["dir"], "rev": p["rev"], "gain": p["gain"], "effort": p["effort"],
+                "breaks": p["breaks"], "replaces": p["replaces"], "cells": cells,
+                "new": len(need), "later": sum(c["have"] == "later" for c in need),
+                "fresh": len(need) == len(cells)}
+
+    def active(self, m: Map, mirrored: bool) -> list[dict]:
+        """Meta words the board spells now."""
+        out = []
+        for horiz in (True, False):
+            step = (2, 0) if horiz else (0, -2)
+            for (x, y), b in m.at.items():
+                px, py = x - step[0], y - step[1]
+                if (px, py) in m.at:
+                    continue    # not the start of a line
+                spots = [(x, y)]
+                while (spots[-1][0] + step[0], spots[-1][1] + step[1]) in m.at:
+                    spots.append((spots[-1][0] + step[0], spots[-1][1] + step[1]))
+                if len(spots) < 3:
+                    continue
+                s = "".join(m.letter(*q) for q in spots)
+                for w in ((s, s[::-1]) if mirrored else (s,)):
+                    n = len(w)
+                    if n in self.by_len:
+                        ws, _, gain = self.by_len[n]
+                        i = np.searchsorted(ws, w)
+                        if i < len(ws) and ws[i] == w:
+                            out.append({"word": w, "dir": "row" if horiz else "col", "gain": round(float(gain[i])),
+                                        "cells": [{"x": a, "y": c, "c": m.letter(a, c)} for a, c in spots]})
+                            break
+        return out
+
+    def broken(self, m: Map, spots: list, horiz: bool, active: list[dict]) -> list[dict]:
+        """Meta words in the other direction that a new building on these spots would extend
+        (and so break)."""
+        out = []
+        for a in active:
+            if (a["dir"] == "row") == horiz:
+                continue
+            first, last = a["cells"][0], a["cells"][-1]
+            if a["dir"] == "row":
+                ends = {(first["x"] - 2, first["y"]), (last["x"] + 2, last["y"])}
+            else:
+                ends = {(first["x"], first["y"] + 2), (last["x"], last["y"] - 2)}
+            if any(s in ends and s not in m.at for s in spots):
+                out.append(a)
+        return out
