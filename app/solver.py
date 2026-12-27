@@ -43,6 +43,8 @@ MIN_LEN = 3   # the game rejects words shorter than this
 def quest_ok(word: str, quest: str) -> bool:
     if quest.startswith("word:"):   # a mystery-word quest: that exact word
         return word == quest[5:]
+    if quest.startswith("len"):     # "words of exactly N letters"
+        return quest[3:].isdigit() and len(word) == int(quest[3:])
     if quest == "pal":
         return word == word[::-1]
     if quest == "cursed":

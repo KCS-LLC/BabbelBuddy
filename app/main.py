@@ -211,6 +211,10 @@ class PlanReq(SolveReq):
     forced: bool = False     # level rule: every word rerolls the rest of the rack
     can_reroll: bool = True  # False when the player can't afford a reroll
     rank: str = Field("quest", pattern="^(quest|points)$")   # quest words first, or most points
+    board_quests: bool = False   # also aim at the quests of the last board Magic Wand sent
+    mystery_guess: str = Field("", max_length=15)
+    mystery_def: str = Field("", max_length=600)
+    mystery_auto: bool = False
 
 
 @app.post("/api/plan")
@@ -223,11 +227,19 @@ def plan(req: PlanReq):
     flt = make_filters(req.min_len, req.max_len, req.pos, req.exclude_nouns, req.quest, req.restrict,
                        req.prefer, req.effects, req.need, req.harv, req.tinit, req.tlen, req.mlen)
     quest = flt.quest if flt.quest != "kind3" else ""
+    quests, used, unknown = None, [], []
+    if req.board_quests and MAGIC_WAND:
+        board = read_json(BOARD_FILE) or {}
+        quests, used, unknown = advice.board_quests(
+            board, {"mystery_guess": req.mystery_guess, "mystery_def": req.mystery_def,
+                    "mystery_auto": req.mystery_auto}, quest)
     rv = letters_only(req.round_vowel)[:1]
     pl = planner.Planner(lex, flt, quest, rv if rv in solver.VOWELS else "", letters_only(req.banned),
-                         req.no_dupes, req.minted)
-    return pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
-                   can_reroll=req.can_reroll, rank=req.rank)
+                         req.no_dupes, req.minted, quests=quests)
+    res = pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
+                  can_reroll=req.can_reroll, rank=req.rank)
+    return {**res, "quests": [{"key": k, "weight": w, "each": r} for k, w, r in pl.quests],
+            "quests_used": used, "quests_unknown": unknown}
 
 
 @app.get("/api/meta")

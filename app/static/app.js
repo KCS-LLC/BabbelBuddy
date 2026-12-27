@@ -1166,7 +1166,9 @@ async function planGo() {
                 staged: clean($("#plan-staged").value), minted: $("#plan-minted").checked,
                 forced: $("#plan-forced").checked, ...rackRules,
                 can_reroll: rackOre == null || rackRules.reroll_cost <= rackOre,
-                rank: $("#plan-rank").value};
+                rank: $("#plan-rank").value, board_quests: !$("#wand").classList.contains("hidden"),
+                mystery_guess: clean($("#mystery-guess").value), mystery_def: mystery?.definition || "",
+                mystery_auto: $("#mystery-auto").checked};
   let d;
   try {
     const r = await fetch("/api/plan", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
@@ -1176,17 +1178,21 @@ async function planGo() {
   if (!d || !d.plans) { out.replaceChildren(el("div", "hint", d?.detail || "Couldn't work it out.")); return; }
   out.replaceChildren();
   if (!d.plans.length) { out.append(el("div", "hint", "No playable words with these letters and filters.")); return; }
-  const q = activeQuest() && activeQuest() !== "kind3";
+  const q = (d.quests || []).length > 0;
+  const names = (d.quests_used || []).length ? d.quests_used : q ? [questLabel()] : [];
+  if (q) out.append(el("div", "hint ok", "★ Aiming at: " + names.join(" · ")));
+  if ((d.quests_unknown || []).length) out.append(el("div", "hint warn", "Not aimed at (not recognised): " + d.quests_unknown.join(" · ")));
   out.append(el("div", "hint", "Value = letter points × length (the unit's stat budget). " +
     "\"After\" is the average from one free reroll of the tiles left, played as well as a quick search can." +
-    (q ? (body.rank === "points" ? ` Ranked by points; ★ marks ${questLabel()} words.`
-                                 : ` Plans with more ${questLabel()} words come first.`) : "") +
+    (q ? (body.rank === "points" ? " Ranked by points; ★ marks quest words."
+                                 : " Plans with more quest progress come first (the major quest counts double).") : "") +
     (body.can_reroll ? (rackRules.reroll_cost ? ` Note: your next reroll costs ${rackRules.reroll_cost} ore.` : "")
       : ` You can't afford a reroll (${rackRules.reroll_cost} ore, you have ${rackOre}), so no plan rerolls.`)));
   d.plans.forEach((p, i) => {
     const row = el("div", "plan-row" + (i === 0 ? " top" : ""));
-    row.append(el("span", "pw", p.words.length ? "Play " + p.words.join(" + ") : "Play nothing"),
-               el("small", null, p.words.length ? `(${p.now}${q && p.q ? `, ${p.q}★` : ""})` : ""));
+    const qw = new Set(p.quest_words || []);
+    row.append(el("span", "pw", p.words.length ? "Play " + p.words.map(w => qw.has(w) ? w + "★" : w).join(" + ") : "Play nothing"),
+               el("small", null, p.words.length ? `(${p.now}${q && p.q ? `, quest ${p.q}` : ""})` : ""));
     if (p.keep) row.append(el("span", null, `· keep ${p.keep} (stage it before rerolling)`));
     row.append(el("span", null, p.reroll ? `· reroll ${p.reroll} → ~${p.after}` : p.left ? "· keep the rest" : "· rack clear!"),
                el("b", null, `= ${p.total}`));

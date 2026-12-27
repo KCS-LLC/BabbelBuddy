@@ -74,6 +74,57 @@ def quest_for(prefs: dict, board: dict) -> tuple[str, bool]:
     return prefs.get("quest", ""), False
 
 
+# quest texts -> quest keys (the texts seen so far, and likely wordings of the others)
+QUEST_TEXTS = [
+    (r"words? of exactly (\d+) letters", lambda m: f"len{m[1]}"),
+    (r"no A/E/I/O/U.*\bY\b|Y as the only vowel|only vowel is Y", lambda m: "yonly"),
+    (r"palindrome", lambda m: "pal"),
+    (r"cursed", lambda m: "cursed"),
+    (r"(4|four)\+? (of the same letter|of one letter|same letters)|same letter (4|four) times", lambda m: "rep4"),
+    (r"(3|three)\+? (of the same letter|of one letter|same letters)|same letter (3|three) times", lambda m: "rep3"),
+    (r"two (different )?letters (each )?twice|double pair", lambda m: "pair2"),
+    (r"starts? and ends? with the same letter|book ?end", lambda m: "bookend"),
+]
+
+
+def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[str, float, bool]], list[str], list[str]]:
+    """The upload's quests as (key, weight, repeatable): the major quest counts double, a quest
+    asking for several words counts every word. Also the texts aimed at, and those not understood.
+    `extra`: a quest chosen on the page, added if not already there."""
+    major = str(board.get("quest") or "")
+    texts = list(dict.fromkeys([t for t in [major, *(board.get("quests") or [])] if t]))
+    out, used, unknown = [], [], []
+    for t in texts:
+        weight = 2.0 if t == major else 1.0
+        n = re.search(r"\bmake (\d+) words?", t, re.I)
+        rep = bool(n and int(n[1]) > 1)
+        key = ""
+        if re.search(r"whose definition is", t, re.I):
+            myst = next((m for m in board.get("mystery") or [] if m.get("definition") and m["definition"] in t), None)
+            if myst:
+                if prefs.get("mystery_auto") and letters_only(myst.get("answer", "")):
+                    key = "word:" + letters_only(myst["answer"])
+                elif (len(letters_only(prefs.get("mystery_guess", ""))) >= 3
+                      and prefs.get("mystery_def", "") == myst.get("definition", "")):
+                    key = "word:" + letters_only(prefs["mystery_guess"])
+            if not key:
+                unknown.append("mystery word (type a guess, or tick auto-solve)")
+                continue
+        else:
+            for rx, f in QUEST_TEXTS:
+                if m := re.search(rx, t, re.I):
+                    key = f(m)
+                    break
+        if not key:
+            unknown.append(t)
+            continue
+        out.append((key, weight, rep))
+        used.append(("major: " if t == major else "") + t)
+    if extra and extra != "kind3" and extra not in {k for k, _, _ in out}:
+        out.append((extra, 1.0, True))
+    return out, used, unknown
+
+
 def fit(s: str) -> str:
     return s if len(s) <= MAX_CHARS else s[:MAX_CHARS - 1] + "…"
 
@@ -101,14 +152,16 @@ def build(lex, make_filters, board: dict, prefs: dict, time_limit: float = 5.0) 
     cost = int(board.get("reroll_cost") or 0)
     ore = (board.get("resources") or {}).get("ore")
     can_reroll = ore is None or cost <= int(ore)
-    pl = planner.Planner(lex, flt, flt.quest if flt.quest != "kind3" else "",
-                         rv if rv in solver.VOWELS else "", lv["banned"], lv["no_dupes"], minted)
+    quests, _, _ = board_quests(board, prefs, prefs.get("quest", ""))
+    pl = planner.Planner(lex, flt, "", rv if rv in solver.VOWELS else "", lv["banned"], lv["no_dupes"], minted,
+                         quests=quests)
     res = pl.plan(rack, letters_only(board.get("staged", ""))[:15], lv["forced"], time_limit,
                   can_reroll=can_reroll, rank=prefs.get("plan_rank") or "quest")
     if not res["plans"]:
         return None
     top = res["plans"][0]
-    star = lambda w: w + "★" if quest and solver.quest_ok(w, flt.quest) else w
+    star = lambda w: w + "★" if quests and pl.qword(w) > 0 else w
+    quest = bool(quests)
     wave = f"Wave {board['wave']}/{board.get('wave_total') or '?'} · " if board.get("wave") else ""
     title = fit(f"{wave}Best use: ~{top['total']:g} value")
     lines = []

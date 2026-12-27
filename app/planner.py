@@ -20,6 +20,7 @@ WEIGHTS = dict(A=9, B=2, C=2, D=4, E=12, F=2, G=3, H=2, I=9, J=1, K=1, L=4, M=2,
                R=6, S=4, T=6, U=4, V=2, W=2, X=1, Y=2, Z=1)
 SAMPLES = 100
 BEAM = 30
+_quest_sig_cache: dict = {}
 
 
 def value(w: str) -> int:
@@ -28,8 +29,13 @@ def value(w: str) -> int:
 
 class Planner:
     def __init__(self, lex: Lexicon, flt: Filters, quest: str = "", round_vowel: str = "",
-                 banned: str = "", no_dupes: bool = False, minted: bool = False):
+                 banned: str = "", no_dupes: bool = False, minted: bool = False,
+                 quests: list[tuple[str, float, bool]] | None = None):
+        """`quests`: (quest key, weight, repeatable) for every quest to aim at; a repeatable one
+        ("make 10 words of...") counts each word, the others count once. Default: just `quest`."""
         self.lex, self.flt, self.quest = lex, flt, quest
+        self.quests = [q for q in (quests if quests is not None else [(quest, 1.0, True)] if quest else []) if q[0]]
+        self._qsigs = None   # sigs with a word for some quest (found on first use)
         self.round_vowel, self.banned = round_vowel, set(banned)
         self.no_dupes, self.minted = no_dupes, minted
         self._allowed: dict[int, str] = {}    # sig -> a playable word (a quest word if any)
@@ -40,22 +46,57 @@ class Planner:
         self._dead = np.zeros(len(self.vals), dtype=bool)   # sigs with no playable word
 
     # ---------- words ----------
+    def qword(self, w: str) -> float:
+        """Quest weight of one word (each quest it meets)."""
+        return sum(wt for q, wt, _ in self.quests if solver.quest_ok(w, q))
+
+    def qplan(self, words) -> float:
+        """Quest weight of a set of words: repeatable quests count every word, others once."""
+        total = 0.0
+        for q, wt, rep in self.quests:
+            n = sum(solver.quest_ok(w, q) for w in words)
+            total += wt * (n if rep else min(n, 1))
+        return total
+
     def word_for(self, sig: int) -> str:
         if sig not in self._allowed:
             ws = self.lex.allowed_words(sig, self.flt)
-            if self.quest and ws:
-                ws.sort(key=lambda w: not solver.quest_ok(w, self.quest))
+            if self.quests and ws:
+                ws.sort(key=lambda w: -self.qword(w))
             self._allowed[sig] = ws[0] if ws else ""
         return self._allowed[sig]
 
+    def quest_sigs(self) -> np.ndarray:
+        """Bool per sig: some word in it meets a quest (before filters)."""
+        if self._qsigs is None:
+            lex = self.lex
+            m = np.zeros(len(lex.sig_len), dtype=bool)
+            for q, _, _ in self.quests:
+                if q.startswith("len") and q[3:].isdigit():
+                    m |= lex.sig_len == int(q[3:])
+                elif q.startswith("word:"):
+                    key = "".join(sorted(q[5:]))
+                    if key in lex.sig_keys:
+                        m[lex.sig_keys.index(key)] = True
+                else:
+                    hit = _quest_sig_cache.get((id(lex), q))
+                    if hit is None:
+                        hit = np.array([any(solver.quest_ok(lex.words[i], q) for i in ws) for ws in lex.sig_words],
+                                       dtype=bool)
+                        _quest_sig_cache[(id(lex), q)] = hit
+                    m |= hit
+            self._qsigs = m
+        return self._qsigs
+
     def options(self, rack: np.ndarray, k: int) -> list[tuple[int, str]]:
-        """The k most valuable playable words that fit, as (value, word)."""
+        """The k most valuable playable words that fit, plus up to k quest words, as (value, word)."""
         sigs = self.lex.fitting_sigs(rack)
         if not len(sigs):
             return []
         vals = self.vals[sigs]
         out = []
-        for i in np.argsort(-vals, kind="stable"):
+        order = np.argsort(-vals, kind="stable")
+        for i in order:
             if vals[i] < 0:
                 break
             w = self.word_for(int(sigs[i]))
@@ -63,6 +104,19 @@ class Planner:
                 out.append((int(vals[i]), w))
                 if len(out) == k:
                     break
+        if self.quests:   # quest words are often short and cheap: keep them in the running
+            qs = self.quest_sigs()[sigs]
+            have = {w for _, w in out}
+            n = 0
+            for i in order:
+                if n == k or vals[i] < 0:
+                    break
+                if not qs[i]:
+                    continue
+                w = self.word_for(int(sigs[i]))
+                if w and w not in have and self.qword(w) > 0:
+                    out.append((int(vals[i]), w))
+                    n += 1
         return out
 
     def best(self, rack: np.ndarray) -> tuple[int, str]:
@@ -153,14 +207,20 @@ class Planner:
                         nxt.append(key)
             nxt.sort(key=lambda k: -sum(value(w) for w in k))
             frontier = nxt[:BEAM]
+            if self.quests:   # and the sets with the most quest progress
+                keep = set(frontier)
+                for k in sorted(nxt, key=lambda k: (-self.qplan(k), -sum(value(w) for w in k)))[:BEAM]:
+                    if k not in keep:
+                        frontier.append(k)
             if time.monotonic() - t0 > time_limit / 3:
                 break
         plans = []
         for words, left_counts in states.items():
             left = "".join(chr(65 + i) * int(c) for i, c in enumerate(left_counts))
             now = sum(value(w) for w in words)
-            q = sum(solver.quest_ok(w, self.quest) for w in words) if self.quest else 0
-            plans.append({"words": list(words), "now": now, "q": q, "left": left})
+            q = round(self.qplan(words), 2) if self.quests else 0
+            plans.append({"words": list(words), "now": now, "q": q, "left": left,
+                          "quest_words": [w for w in words if self.quests and self.qword(w) > 0]})
         by_q = rank != "points"
         plans.sort(key=lambda p: (-p["q"] if by_q else 0, -p["now"]))
         plans = plans[:60]
