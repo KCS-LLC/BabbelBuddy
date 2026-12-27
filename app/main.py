@@ -475,8 +475,8 @@ def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, 
     relics = [str(r).lower() for r in board.get("relics") or []]
     res = mp.plan(m, held, letters_only(board.get("rack", "")), lv["tinit"], "mirrored" in relics, limit, max_new,
                   any(re.search(r"only one vowel", r, re.I) for r in board.get("restrictions") or []),
-                  next((int(m[1]) for t in board.get("quests") or [board.get("quest") or ""]
-                        if (m := re.search(r"meta word of (\d+) or more letters", str(t), re.I))), 0))
+                  next((int(hit[1]) for t in board.get("quests") or [board.get("quest") or ""]
+                        if (hit := re.search(r"meta word of (\d+) or more letters", str(t), re.I))), 0))
     return {"grid": {"w": m.w, "h": m.h, "cells": grid.get("cells")},
             "buildings": [{"x": b.get("x"), "y": b.get("y"), "c": b["word"][0].upper(), "word": b["word"].upper(),
                            "locked": bool(b.get("locked"))} for b in m.at.values()],

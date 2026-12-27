@@ -1092,6 +1092,8 @@ async function wandPoll() {
   try { d = await (await fetch("/api/board", {cache: "no-store"})).json(); } catch { /* server busy or restarting */ }
   if (d && d.received_at && d.received_at !== wandSeen && $("#wand-live").checked) await boardLoad(d);
   else wandStatus(d, false);
+  // the meta word plan only reads the server's board, so it follows every upload, Live or not
+  if (d?.received_at && d.received_at !== mpSeen) { mpSeen = d.received_at; mpGo(); }
   wandTimer = setTimeout(wandPoll, WAND_EVERY);
 }
 $("#wand-live").addEventListener("change", e => {
@@ -1207,7 +1209,7 @@ async function planGo() {
   });
 }
 // ---------- meta word plan from Magic Wand's map ----------
-let mpData = null, mpSel = 0, mpSeq = 0;
+let mpData = null, mpSel = 0, mpSeq = 0, mpSeen = "", mpCross = 0;
 const MP_COLORS = {placed: "#8b92a5", held: "#7ee787", rack: "#e3b341", later: "#6cb6ff"};
 async function mpGo() {
   if ($("#wand").classList.contains("hidden")) return;
@@ -1252,8 +1254,21 @@ function mpRender() {
         return `${c.c} at ${c.x},${c.y}: ${from}`;
       });
       b.append(el("div", "mp-next", "Place: " + steps.join(" · ")));
+      if ((p.cross || []).length) {
+        const cr = el("div", "mp-next", "Later, a second meta word across it: ");
+        p.cross.forEach((x, k) => {
+          const shared = x.cells.find(c => p.cells.some(q => q.x === c.x && q.y === c.y));
+          const s = el("span", "mp-cross" + (k === mpCross ? " sel" : ""),
+            `${x.word} (${x.dir === "row" ? "row" : "column"} through ${shared ? shared.c : "?"}, ~${x.gain}, ${x.new} more)`);
+          s.title = "Show it on the map";
+          s.onclick = e => { e.stopPropagation(); mpCross = k; mpRender(); };
+          if (k) cr.append(" · ");
+          cr.append(s);
+        });
+        b.append(cr);
+      }
     }
-    b.onclick = () => { mpSel = i; mpRender(); };
+    b.onclick = () => { if (mpSel !== i) mpCross = 0; mpSel = i; mpRender(); };
     out.append(b);
   });
   out.append(el("div", "hint", "Gray: placed · green: in inventory · gold: your rack can spell it now · blue: build later. " +
@@ -1265,7 +1280,8 @@ function mpDraw() {
   const d = mpData, cv = $("#mp-map"), g = d.grid;
   const p = d.plans[mpSel];
   // zoom to the buildings and the chosen plan, with a margin
-  const pts = [...d.buildings, ...(p ? p.cells : [])];
+  const x2 = p?.cross?.[mpCross];
+  const pts = [...d.buildings, ...(p ? p.cells : []), ...(x2 ? x2.cells : [])];
   let x0 = 0, x1 = g.w, y0 = 0, y1 = g.h;   // y up
   if (pts.length) {
     x0 = Math.max(0, Math.min(...pts.map(q => q.x)) - 6); x1 = Math.min(g.w, Math.max(...pts.map(q => q.x)) + 8);
@@ -1297,6 +1313,15 @@ function mpDraw() {
     ctx.strokeStyle = MP_COLORS[c.have]; ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
     if (c.have !== "placed") letter(c.c, c.x, c.y, MP_COLORS[c.have]);
   });
+  if (!x2) return;   // the later crossing word, dashed
+  ctx.setLineDash([px / 2, px / 3]);
+  x2.cells.forEach(c => {
+    if (p.cells.some(q => q.x === c.x && q.y === c.y)) return;   // the shared building
+    const [bx, by, bw, bh] = box(c.x, c.y);
+    ctx.strokeStyle = MP_COLORS[c.have] || "#8b92a5"; ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+    if (c.have !== "placed") letter(c.c, c.x, c.y, MP_COLORS[c.have]);
+  });
+  ctx.setLineDash([]);
 }
 $("#mp-go").onclick = mpGo;
 $("#mp-max").addEventListener("change", () => { save(); mpGo(); });

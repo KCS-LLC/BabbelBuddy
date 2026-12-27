@@ -63,6 +63,17 @@ class Map:
             self.at[(x, y)] = b
             self.taken[max(0, x):max(0, x + 2), max(0, y):max(0, y + 2)] = True
 
+    def with_extra(self, extra: list[dict]) -> "Map":
+        """This map with more buildings on it (a plan, as if built)."""
+        m = Map.__new__(Map)
+        m.w, m.h, m.open = self.w, self.h, self.open
+        m.taken, m.at = self.taken.copy(), dict(self.at)
+        for b in extra:
+            x, y = b["x"], b["y"]
+            m.at[(x, y)] = b
+            m.taken[max(0, x):max(0, x + 2), max(0, y):max(0, y + 2)] = True
+        return m
+
     def free(self, x: int, y: int) -> bool:
         if x < 0 or y < 0 or x + 2 > self.w or y + 2 > self.h:
             return False
@@ -132,10 +143,14 @@ class MetaPlanner:
 
     def plan(self, m: Map, held: list[str], rack: str = "", tinit: str = "", mirrored: bool = False,
              limit: int = 10, max_new: int = 6, one_vowel: bool = False, quest_len: int = 0,
-             time_limit: float = 3.0) -> dict:
+             time_limit: float = 3.0, through: set | None = None, only_horiz: bool | None = None,
+             cross: bool = True) -> dict:
         """`quest_len`: the level's quest "spell a meta word of N or more letters" (0 = none):
-        plans that meet it rank first."""
+        plans that meet it rank first. `through`/`only_horiz`: only lines through these spots, in
+        that direction (for crossings). `cross`: also find, for the top plans, a word that
+        crosses each one later."""
         t0 = time.monotonic()
+        args = (rack, tinit, mirrored, 2, max_new, one_vowel, quest_len)
         active = self.active(m, mirrored)
         in_active = {}   # anchor -> (direction, word) of each building already in a meta word
         for a in active:
@@ -157,6 +172,10 @@ class MetaPlanner:
         for horiz, run in m.lines():
             if time.monotonic() - t0 > time_limit:
                 break
+            if only_horiz is not None and horiz != only_horiz:
+                continue
+            if through and not any(s in through for s in run):
+                continue
             n_run = len(run)
             for i in range(n_run):
                 if i > 0 and run[i - 1] in m.at:      # a building before it would join the line
@@ -168,6 +187,8 @@ class MetaPlanner:
                     pat = tuple(m.letter(*s) for s in spots)
                     if sum(not c for c in pat) > max_new:
                         break    # longer ones need even more new buildings
+                    if through and not any(s in through for s in spots):
+                        continue
                     best = seen_pat.get(pat)
                     if best is None:
                         best = self.match(pat, quick, mirrored)
@@ -193,21 +214,55 @@ class MetaPlanner:
                         "replaces": [a["word"] for a in replaced.values()],
                         "quest": bool(quest_len and len(w) >= quest_len),
                         "score": gain_net / (1 + effort) * (0.5 if breaks else 1.0)})
-        out.sort(key=lambda p: (not p["quest"], -p["score"]))
+        # a line on open ground could go anywhere: put it near the buildings (or the middle of
+        # the buildable ground) rather than in a corner
+        if m.at:
+            cx = sum(x for x, _ in m.at) / len(m.at); cy = sum(y for _, y in m.at) / len(m.at)
+        else:
+            xs, ys = np.nonzero(m.open)
+            cx, cy = (float(xs.mean()), float(ys.mean())) if len(xs) else (m.w / 2, m.h / 2)
+
+        def dist(p):
+            sx = sum(x for x, _ in p["spots"]) / len(p["spots"]); sy = sum(y for _, y in p["spots"]) / len(p["spots"])
+            return (sx - cx) ** 2 + (sy - cy) ** 2
+
+        out.sort(key=lambda p: (not p["quest"], -round(p["score"], 3), dist(p)))
         plans, seen, per_line = [], set(), {}
         for p in out:
             fresh = not any(s in m.at for s in p["spots"])
-            # a line on empty ground is the same plan wherever it goes: list it once
-            key = (p["word"], p["dir"]) if fresh else (p["word"], p["dir"], p["spots"][0])
-            line = ("fresh", p["dir"]) if fresh else (p["dir"], p["spots"][0], len(p["spots"]))
-            if key in seen or per_line.get(line, 0) >= 2:   # at most 2 words for the same spots
+            # the same word on open ground is one plan wherever it goes: list it once (the nearest)
+            key = (p["word"],) if fresh else (p["word"], p["dir"], p["spots"][0])
+            line = None if fresh else (p["dir"], p["spots"][0], len(p["spots"]))
+            if key in seen or (line and per_line.get(line, 0) >= 2):   # at most 2 words for the same spots
                 continue
             seen.add(key)
-            per_line[line] = per_line.get(line, 0) + 1
+            if line:
+                per_line[line] = per_line.get(line, 0) + 1
             plans.append(self.detail(m, p, held_letters, builds))
             if len(plans) == limit:
                 break
+        if cross:   # and later, a second meta word crossing each of the top plans
+            for p in plans[:6]:
+                if time.monotonic() - t0 > time_limit * 2:
+                    break
+                p["cross"] = self.crossings(m, p, held_letters, args)
         return {"active": active, "plans": plans, "elapsed": round(time.monotonic() - t0, 2)}
+
+    def crossings(self, m: Map, p: dict, held_letters: list[str], args: tuple) -> list[dict]:
+        """The best words for a line across this plan, once it's built: they share one building
+        (a building can be in one row word and one column word)."""
+        new = [c for c in p["cells"] if c["have"] != "placed"]
+        m2 = m.with_extra([{"word": c["c"], "x": c["x"], "y": c["y"]} for c in new])
+        left = list(held_letters)
+        for c in new:
+            if c["have"] == "held" and c["c"] in left:
+                left.remove(c["c"])
+        rack, tinit, mirrored, limit, max_new, one_vowel, quest_len = args
+        sub = self.plan(m2, left, "", tinit, mirrored, limit, max_new, one_vowel, quest_len,
+                        time_limit=0.5, through={(c["x"], c["y"]) for c in p["cells"]},
+                        only_horiz=p["dir"] != "row", cross=False)
+        return [{"word": q["word"], "dir": q["dir"], "gain": q["gain"], "new": q["new"],
+                 "cells": q["cells"]} for q in sub["plans"]]
 
     def match(self, pat: tuple, cost: np.ndarray, mirrored: bool, k: int = 8) -> list:
         """The best few words for a line pattern ("" = empty spot): (word, gain, effort, reversed)."""

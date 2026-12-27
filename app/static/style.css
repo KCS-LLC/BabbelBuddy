@@ -234,3 +234,5 @@ main.layout { max-width: none; padding: .75rem 1rem; align-items: start;
 .mp-row .later { color: var(--accent2); }
 .mp-row small { color: var(--muted); }
 .mp-next { margin-top: .2rem; font-size: .85rem; }
+.mp-cross { text-decoration: underline dotted; cursor: pointer; }
+.mp-cross.sel { color: var(--accent); }
