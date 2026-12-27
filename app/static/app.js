@@ -45,7 +45,7 @@ function sendPrefs() {
                   restrict: f.restrict, need: f.need, tinit: f.tinit || "", tlen: f.tlen || "", mlen: f.mlen || "",
                   minted: $("#plan-minted").checked, mystery_def: mystery?.definition || "",
                   mystery_guess: clean($("#mystery-guess").value), mystery_auto: $("#mystery-auto").checked,
-                  plan_rank: $("#plan-rank").value};
+                  plan_rank: $("#plan-rank").value, meta_need: mpNeed()};
     fetch("/api/prefs", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)}).catch(() => {});
   }, 800);
 }
@@ -1168,7 +1168,7 @@ async function planGo() {
                 staged: clean($("#plan-staged").value), minted: $("#plan-minted").checked,
                 forced: $("#plan-forced").checked, ...rackRules,
                 can_reroll: rackOre == null || rackRules.reroll_cost <= rackOre,
-                rank: $("#plan-rank").value, board_quests: !$("#wand").classList.contains("hidden"),
+                rank: $("#plan-rank").value, meta_need: mpNeed(), board_quests: !$("#wand").classList.contains("hidden"),
                 mystery_guess: clean($("#mystery-guess").value), mystery_def: mystery?.definition || "",
                 mystery_auto: $("#mystery-auto").checked};
   let d;
@@ -1182,7 +1182,13 @@ async function planGo() {
   if (!d.plans.length) { out.append(el("div", "hint", "No playable words with these letters and filters.")); return; }
   const q = (d.quests || []).length > 0;
   const names = (d.quests_used || []).length ? d.quests_used : q ? [questLabel()] : [];
-  if (q) out.append(el("div", "hint ok", "★ Aiming at: " + names.join(" · ")));
+  if (body.rank === "meta") {
+    const p = mpData?.plans?.[mpSel];
+    out.append(el("div", body.meta_need ? "hint ok" : "hint warn", !p ? "No meta word plan yet (it needs Magic Wand's map), so this ranks by quests."
+      : body.meta_need ? `Meta plan ${p.word}: buildings starting with ${[...body.meta_need].join(", ")} come first (★). Pick another plan in the Meta word panel to change it.`
+      : `Meta plan ${p.word} needs nothing more from your rack: place it from inventory.`));
+  }
+  if (q) out.append(el("div", "hint ok", "★ Aiming at: " + names.filter(n => !n.startsWith("init:")).join(" · ")));
   if ((d.quests_unknown || []).length) out.append(el("div", "hint warn", "Not aimed at (not recognised): " + d.quests_unknown.join(" · ")));
   out.append(el("div", "hint", "Value = letter points × length (the unit's stat budget). " +
     "\"After\" is the average from one free reroll of the tiles left, played as well as a quick search can." +
@@ -1224,6 +1230,16 @@ async function mpGo() {
   mpData = d;
   if (!same) mpSel = 0;
   mpRender();
+  sendPrefs();   // Magic Wand's advice follows the plan's letters
+}
+// first letters the chosen meta word plan still needs built (not placed, not in inventory)
+function mpNeed() {
+  const p = mpData?.plans?.[mpSel];
+  return p ? p.cells.filter(c => c.have === "rack" || c.have === "later").map(c => c.c).join("") : "";
+}
+function mpChosen() {   // a different plan chosen: Best use (complete meta plan) and Magic Wand follow it
+  sendPrefs();
+  if ($("#plan-rank").value === "meta" && !$("#plan-box").classList.contains("hidden")) planGo();
 }
 function mpPlace(p) {   // where each letter comes from, in the order to place them
   const order = {held: 0, rack: 1, later: 2};
@@ -1268,7 +1284,7 @@ function mpRender() {
         b.append(cr);
       }
     }
-    b.onclick = () => { if (mpSel !== i) mpCross = 0; mpSel = i; mpRender(); };
+    b.onclick = () => { const moved = mpSel !== i; if (moved) mpCross = 0; mpSel = i; mpRender(); if (moved) mpChosen(); };
     out.append(b);
   });
   out.append(el("div", "hint", "Gray: placed · green: in inventory · gold: your rack can spell it now · blue: build later. " +

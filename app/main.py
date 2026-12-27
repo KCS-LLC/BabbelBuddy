@@ -210,7 +210,8 @@ class PlanReq(SolveReq):
     minted: bool = False     # relic: tiles worth 2+ points survive a reroll
     forced: bool = False     # level rule: every word rerolls the rest of the rack
     can_reroll: bool = True  # False when the player can't afford a reroll
-    rank: str = Field("quest", pattern="^(quest|points)$")   # quest words first, or most points
+    rank: str = Field("quest", pattern="^(quest|points|meta)$")   # quest words first, most points, or the meta plan
+    meta_need: str = Field("", max_length=15)   # first letters the chosen meta word plan still needs
     board_quests: bool = False   # also aim at the quests of the last board Magic Wand sent
     mystery_guess: str = Field("", max_length=15)
     mystery_def: str = Field("", max_length=600)
@@ -233,11 +234,16 @@ def plan(req: PlanReq):
         quests, used, unknown = advice.board_quests(
             board, {"mystery_guess": req.mystery_guess, "mystery_def": req.mystery_def,
                     "mystery_auto": req.mystery_auto}, quest)
+    rank = req.rank
+    if rank == "meta":
+        quests = advice.with_meta(quests if quests is not None else [(quest, 1.0, True)] if quest else [],
+                                  letters_only(req.meta_need))
+        rank = "quest"
     rv = letters_only(req.round_vowel)[:1]
     pl = planner.Planner(lex, flt, quest, rv if rv in solver.VOWELS else "", letters_only(req.banned),
                          req.no_dupes, req.minted, quests=quests)
     res = pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
-                  can_reroll=req.can_reroll, rank=req.rank)
+                  can_reroll=req.can_reroll, rank=rank)
     return {**res, "quests": [{"key": k, "weight": w, "left": r} for k, w, r in pl.quests],
             "quests_used": used, "quests_unknown": unknown}
 
@@ -424,7 +430,8 @@ class Prefs(BaseModel):
     mystery_def: str = Field("", max_length=600)
     mystery_guess: str = Field("", max_length=15)
     mystery_auto: bool = False
-    plan_rank: str = Field("quest", pattern="^(quest|points)$")
+    plan_rank: str = Field("quest", pattern="^(quest|points|meta)$")
+    meta_need: str = Field("", max_length=15)
 
 
 @app.post("/api/prefs")

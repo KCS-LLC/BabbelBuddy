@@ -46,9 +46,17 @@ class Planner:
         self._dead = np.zeros(len(self.vals), dtype=bool)   # sigs with no playable word
 
     # ---------- words ----------
+    def building(self, w: str) -> bool:
+        return self.lex.pos_of.get(w, "") in ("T", "H")
+
+    def meets(self, w: str, q: str) -> bool:
+        if q.startswith("init:"):   # a building whose first letter a meta word plan needs
+            return w[0] in q[5:] and self.building(w)
+        return solver.quest_ok(w, q)
+
     def qword(self, w: str) -> float:
         """Quest weight of one word (each quest it meets)."""
-        return sum(wt for q, wt, _ in self.quests if solver.quest_ok(w, q))
+        return sum(wt for q, wt, _ in self.quests if self.meets(w, q))
 
     def qplan(self, words, cleared: bool = False) -> float:
         """Quest weight of a set of words: repeatable quests count every word (a tile quest every
@@ -57,6 +65,13 @@ class Planner:
         for q, wt, rep in self.quests:
             if q == "clear":
                 n = int(cleared)
+            elif q.startswith("init:"):   # each needed letter once (twice if the plan needs two)
+                pool = list(q[5:])
+                n = 0
+                for w in words:
+                    if w[0] in pool and self.building(w):
+                        pool.remove(w[0])
+                        n += 1
             elif q.startswith("tile"):
                 n = sum(w.count(q[4:5]) for w in words)
             else:
@@ -80,6 +95,18 @@ class Planner:
             m = np.zeros(len(lex.sig_len), dtype=bool)
             for q, _, _ in self.quests:
                 if q == "clear":
+                    continue
+                if q.startswith("init:"):
+                    th = _quest_sig_cache.get((id(lex), "init"))
+                    if th is None:   # per first letter: sigs with a tower or harvester starting with it
+                        th = np.zeros((26, len(lex.sig_len)), dtype=bool)
+                        for s, ws in enumerate(lex.sig_words):
+                            for i in ws:
+                                if lex.pos[i] in ("T", "H"):
+                                    th[ord(lex.words[i][0]) - 65, s] = True
+                        _quest_sig_cache[(id(lex), "init")] = th
+                    for c in set(q[5:]):
+                        m |= th[ord(c) - 65]
                     continue
                 if q.startswith("len") and q[3:].isdigit():
                     m |= lex.sig_len == int(q[3:])

@@ -145,6 +145,14 @@ def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[
     return out, used, unknown
 
 
+META_WEIGHT = 3.0   # "complete meta plan": a needed building outranks a major quest word
+
+
+def with_meta(quests: list, need: str) -> list:
+    """Quests plus the meta word plan: buildings starting with the letters it still needs."""
+    return list(quests) + ([("init:" + need, META_WEIGHT, len(need))] if need else [])
+
+
 def fit(s: str) -> str:
     return s if len(s) <= MAX_CHARS else s[:MAX_CHARS - 1] + "…"
 
@@ -173,10 +181,14 @@ def build(lex, make_filters, board: dict, prefs: dict, time_limit: float = 5.0) 
     ore = (board.get("resources") or {}).get("ore")
     can_reroll = ore is None or cost <= int(ore)
     quests, _, _ = board_quests(board, prefs, prefs.get("quest", ""))
+    rank = prefs.get("plan_rank") or "quest"
+    if rank == "meta":
+        quests = with_meta(quests, letters_only(prefs.get("meta_need", "")))
+        rank = "quest"
     pl = planner.Planner(lex, flt, "", rv if rv in solver.VOWELS else "", lv["banned"], lv["no_dupes"], minted,
                          quests=quests)
     res = pl.plan(rack, letters_only(board.get("staged", ""))[:15], lv["forced"], time_limit,
-                  can_reroll=can_reroll, rank=prefs.get("plan_rank") or "quest")
+                  can_reroll=can_reroll, rank=rank)
     if not res["plans"]:
         return None
     top = res["plans"][0]
