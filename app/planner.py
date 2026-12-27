@@ -31,8 +31,8 @@ class Planner:
     def __init__(self, lex: Lexicon, flt: Filters, quest: str = "", round_vowel: str = "",
                  banned: str = "", no_dupes: bool = False, minted: bool = False,
                  quests: list[tuple[str, float, bool]] | None = None):
-        """`quests`: (quest key, weight, repeatable) for every quest to aim at; a repeatable one
-        ("make 10 words of...") counts each word, the others count once. Default: just `quest`."""
+        """`quests`: (quest key, weight, still needed) for every quest to aim at: how many words
+        (tiles, for a tile quest) still count; True = no limit, False = 1. Default: just `quest`."""
         self.lex, self.flt, self.quest = lex, flt, quest
         self.quests = [q for q in (quests if quests is not None else [(quest, 1.0, True)] if quest else []) if q[0]]
         self._qsigs = None   # sigs with a word for some quest (found on first use)
@@ -50,12 +50,19 @@ class Planner:
         """Quest weight of one word (each quest it meets)."""
         return sum(wt for q, wt, _ in self.quests if solver.quest_ok(w, q))
 
-    def qplan(self, words) -> float:
-        """Quest weight of a set of words: repeatable quests count every word, others once."""
+    def qplan(self, words, cleared: bool = False) -> float:
+        """Quest weight of a set of words: repeatable quests count every word (a tile quest every
+        tile), others once. `cleared`: the words use the whole rack (the Rack Clear quest)."""
         total = 0.0
         for q, wt, rep in self.quests:
-            n = sum(solver.quest_ok(w, q) for w in words)
-            total += wt * (n if rep else min(n, 1))
+            if q == "clear":
+                n = int(cleared)
+            elif q.startswith("tile"):
+                n = sum(w.count(q[4:5]) for w in words)
+            else:
+                n = sum(solver.quest_ok(w, q) for w in words)
+            cap = (99 if rep else 1) if isinstance(rep, bool) else int(rep)   # how many still count
+            total += wt * min(n, cap)
         return total
 
     def word_for(self, sig: int) -> str:
@@ -72,8 +79,14 @@ class Planner:
             lex = self.lex
             m = np.zeros(len(lex.sig_len), dtype=bool)
             for q, _, _ in self.quests:
+                if q == "clear":
+                    continue
                 if q.startswith("len") and q[3:].isdigit():
                     m |= lex.sig_len == int(q[3:])
+                elif q.startswith("min") and q[3:].isdigit():
+                    m |= lex.sig_len >= int(q[3:])
+                elif q.startswith("tile") and q[4:5].isalpha():
+                    m |= lex.sig_counts[:, ord(q[4]) - 65] > 0
                 elif q.startswith("word:"):
                     key = "".join(sorted(q[5:]))
                     if key in lex.sig_keys:
@@ -218,7 +231,7 @@ class Planner:
         for words, left_counts in states.items():
             left = "".join(chr(65 + i) * int(c) for i, c in enumerate(left_counts))
             now = sum(value(w) for w in words)
-            q = round(self.qplan(words), 2) if self.quests else 0
+            q = round(self.qplan(words, cleared=not left), 2) if self.quests else 0
             plans.append({"words": list(words), "now": now, "q": q, "left": left,
                           "quest_words": [w for w in words if self.quests and self.qword(w) > 0]})
         by_q = rank != "points"

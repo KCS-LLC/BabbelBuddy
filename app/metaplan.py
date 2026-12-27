@@ -131,7 +131,10 @@ class MetaPlanner:
         return out
 
     def plan(self, m: Map, held: list[str], rack: str = "", tinit: str = "", mirrored: bool = False,
-             limit: int = 10, max_new: int = 6, one_vowel: bool = False, time_limit: float = 3.0) -> dict:
+             limit: int = 10, max_new: int = 6, one_vowel: bool = False, quest_len: int = 0,
+             time_limit: float = 3.0) -> dict:
+        """`quest_len`: the level's quest "spell a meta word of N or more letters" (0 = none):
+        plans that meet it rank first."""
         t0 = time.monotonic()
         active = self.active(m, mirrored)
         in_active = {}   # anchor -> (direction, word) of each building already in a meta word
@@ -188,8 +191,9 @@ class MetaPlanner:
             out.append({"word": w, "dir": d, "rev": rev, "spots": spots, "letters": letters,
                         "gain": round(gain_net), "effort": round(effort, 1), "breaks": breaks,
                         "replaces": [a["word"] for a in replaced.values()],
+                        "quest": bool(quest_len and len(w) >= quest_len),
                         "score": gain_net / (1 + effort) * (0.5 if breaks else 1.0)})
-        out.sort(key=lambda p: -p["score"])
+        out.sort(key=lambda p: (not p["quest"], -p["score"]))
         plans, seen, per_line = [], set(), {}
         for p in out:
             fresh = not any(s in m.at for s in p["spots"])
@@ -267,7 +271,7 @@ class MetaPlanner:
         return {"word": p["word"], "dir": p["dir"], "rev": p["rev"], "gain": p["gain"], "effort": p["effort"],
                 "breaks": p["breaks"], "replaces": p["replaces"], "cells": cells,
                 "new": len(need), "later": sum(c["have"] == "later" for c in need),
-                "fresh": len(need) == len(cells)}
+                "fresh": len(need) == len(cells), "quest": p["quest"]}
 
     def active(self, m: Map, mirrored: bool) -> list[dict]:
         """Meta words the board spells now."""

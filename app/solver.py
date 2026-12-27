@@ -45,6 +45,12 @@ def quest_ok(word: str, quest: str) -> bool:
         return word == quest[5:]
     if quest.startswith("len"):     # "words of exactly N letters"
         return quest[3:].isdigit() and len(word) == int(quest[3:])
+    if quest.startswith("min"):     # "words of N or more letters"
+        return quest[3:].isdigit() and len(word) >= int(quest[3:])
+    if quest.startswith("pts"):     # "a word worth N or more points across all its tiles"
+        return quest[3:].isdigit() and sum(SCORES.get(c, 0) for c in word) >= int(quest[3:])
+    if quest.startswith("tile"):    # "use N 'X' tiles in completed words"
+        return quest[4:5] in word
     if quest == "pal":
         return word == word[::-1]
     if quest == "cursed":
@@ -55,8 +61,8 @@ def quest_ok(word: str, quest: str) -> bool:
         return sum(1 for c in set(word) if word.count(c) >= 2) >= 2
     if quest == "bookend":  # starts and ends with the same letter
         return word[0] == word[-1]
-    if quest == "vheavy":   # 6+ letters, at most 2 consonants (Y counts as a consonant)
-        return len(word) >= 6 and sum(c not in "AEIOU" for c in word) <= 2
+    if quest == "vheavy":   # 6+ letters, at most 2 consonants (the game counts Y as a vowel here)
+        return len(word) >= 6 and sum(c not in "AEIOUY" for c in word) <= 2
     if quest.startswith("rep"):
         n = int(quest[3:])
         return max(word.count(c) for c in set(word)) >= n

@@ -74,31 +74,51 @@ def quest_for(prefs: dict, board: dict) -> tuple[str, bool]:
     return prefs.get("quest", ""), False
 
 
-# quest texts -> quest keys (the texts seen so far, and likely wordings of the others)
+# the game's word quest texts -> quest keys (exact wording from the game's code, via Magic Wand)
 QUEST_TEXTS = [
     (r"words? of exactly (\d+) letters", lambda m: f"len{m[1]}"),
-    (r"no A/E/I/O/U.*\bY\b|Y as the only vowel|only vowel is Y", lambda m: "yonly"),
-    (r"palindrome", lambda m: "pal"),
-    (r"cursed", lambda m: "cursed"),
-    (r"(4|four)\+? (of the same letter|of one letter|same letters)|same letter (4|four) times", lambda m: "rep4"),
-    (r"(3|three)\+? (of the same letter|of one letter|same letters)|same letter (3|three) times", lambda m: "rep3"),
-    (r"two (different )?letters (each )?twice|double pair", lambda m: "pair2"),
-    (r"starts? and ends? with the same letter|book ?end", lambda m: "bookend"),
+    (r"words? (?:of|with) (\d+) or more letters", lambda m: f"min{m[1]}"),
+    (r"use \d+ '([A-Z])' tiles", lambda m: f"tile{m[1].upper()}"),
+    (r"cursed words?", lambda m: "cursed"),
+    (r"same letter 4 or more times", lambda m: "rep4"),
+    (r"same letter 3 or more times", lambda m: "rep3"),
+    (r"two different letters twice", lambda m: "pair2"),
+    (r"worth (\d+) or more points", lambda m: f"pts{m[1]}"),
+    (r"no A/E/I/O/U that uses a Y", lambda m: "yonly"),
+    (r"6\+ letters with at most two consonants", lambda m: "vheavy"),
+    (r"begin and end with the same letter", lambda m: "bookend"),
+    (r"palindromes?", lambda m: "pal"),
+    (r"make the word '([A-Z]+)'", lambda m: "word:" + m[1].upper()),
+    (r"use every letter on your rack", lambda m: "clear"),
 ]
+# quests about buildings, resources or the map: not something a set of words can do
+BOARD_QUEST = re.compile(r"^(control|spell a meta word|have \d+|mine \d+)", re.I)
 
 
 def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[str, float, bool]], list[str], list[str]]:
-    """The upload's quests as (key, weight, repeatable): the major quest counts double, a quest
-    asking for several words counts every word. Also the texts aimed at, and those not understood.
+    """The upload's quests as (key, weight, how many still count): the major quest counts double,
+    a quest asking for several words counts each one it still needs (from quest_progress if sent). Also the texts aimed at, and those not understood.
     `extra`: a quest chosen on the page, added if not already there."""
     major = str(board.get("quest") or "")
     texts = list(dict.fromkeys([t for t in [major, *(board.get("quests") or [])] if t]))
+    progress = {str(p.get("text")): p for p in board.get("quest_progress") or [] if isinstance(p, dict)}
     out, used, unknown = [], [], []
     for t in texts:
-        weight = 2.0 if t == major else 1.0
-        n = re.search(r"\bmake (\d+) words?", t, re.I)
-        rep = bool(n and int(n[1]) > 1)
+        pr = progress.get(t)
+        if pr and pr.get("complete"):
+            continue
+        weight = 2.0 if t == major or (pr and pr.get("major")) else 1.0
+        n = re.search(r"\b(?:make|use) (\d+)\b|\b(\d+) times\b", t, re.I)
+        target = int(n[1] or n[2]) if n else 1
+        if pr and pr.get("target"):   # how many are still needed
+            rep = max(1, int(pr["target"]) - int(pr.get("done") or 0))
+            note = f" ({pr.get('done', 0)}/{pr['target']})"
+        else:
+            rep = target
+            note = ""
         key = ""
+        if BOARD_QUEST.search(t.strip()):
+            continue   # board/resource quest (the meta word one is used by the meta word plan)
         if re.search(r"whose definition is", t, re.I):
             myst = next((m for m in board.get("mystery") or [] if m.get("definition") and m["definition"] in t), None)
             if myst:
@@ -119,9 +139,9 @@ def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[
             unknown.append(t)
             continue
         out.append((key, weight, rep))
-        used.append(("major: " if t == major else "") + t)
+        used.append(("major: " if weight == 2.0 else "") + t + note)
     if extra and extra != "kind3" and extra not in {k for k, _, _ in out}:
-        out.append((extra, 1.0, True))
+        out.append((extra, 1.0, 99))
     return out, used, unknown
 
 

@@ -1238,6 +1238,7 @@ function mpRender() {
     const b = el("button", "mp-row" + (i === mpSel ? " sel" : ""));
     const w = el("span", "w");
     p.cells.forEach(c => w.append(el("span", c.have, c.c)));
+    if (p.quest) w.append(el("span", "rack", "★"));
     const at = p.cells[0];
     b.append(w, el("small", null, ` ${p.dir === "row" ? "row" : "column"}${p.fresh ? " on open ground" : ` from ${at.x},${at.y}`}` +
       ` · gain ~${p.gain} · ${p.new} new` + (p.replaces.length ? ` · replaces ${p.replaces.join(", ")}` : "") +

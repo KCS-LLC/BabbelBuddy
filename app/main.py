@@ -238,7 +238,7 @@ def plan(req: PlanReq):
                          req.no_dupes, req.minted, quests=quests)
     res = pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
                   can_reroll=req.can_reroll, rank=req.rank)
-    return {**res, "quests": [{"key": k, "weight": w, "each": r} for k, w, r in pl.quests],
+    return {**res, "quests": [{"key": k, "weight": w, "left": r} for k, w, r in pl.quests],
             "quests_used": used, "quests_unknown": unknown}
 
 
@@ -319,8 +319,17 @@ class Grid(BaseModel):
     cells: list[str] = Field([], max_length=200)
 
 
+class QuestProgress(BaseModel):
+    text: str = Field("", max_length=400)
+    done: int = Field(0, ge=0, le=100000)
+    target: int = Field(0, ge=0, le=100000)
+    complete: bool = False
+    major: bool = False
+
+
 class BoardUpload(BaseModel):
     grid: Grid | None = None
+    quest_progress: list[QuestProgress] = Field([], max_length=30)   # every quest, finished ones too
     mystery: list[Mystery] = Field([], max_length=10)   # open mystery-word quests
     inventory: list[Held] = Field([], max_length=200)   # held, not placed
     staged: str = Field("", max_length=20)        # tiles in the active word (kept by a reroll)
@@ -465,7 +474,9 @@ def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, 
     lv = advice.level_rules(board.get("restrictions") or [], board)
     relics = [str(r).lower() for r in board.get("relics") or []]
     res = mp.plan(m, held, letters_only(board.get("rack", "")), lv["tinit"], "mirrored" in relics, limit, max_new,
-                  any(re.search(r"only one vowel", r, re.I) for r in board.get("restrictions") or []))
+                  any(re.search(r"only one vowel", r, re.I) for r in board.get("restrictions") or []),
+                  next((int(m[1]) for t in board.get("quests") or [board.get("quest") or ""]
+                        if (m := re.search(r"meta word of (\d+) or more letters", str(t), re.I))), 0))
     return {"grid": {"w": m.w, "h": m.h, "cells": grid.get("cells")},
             "buildings": [{"x": b.get("x"), "y": b.get("y"), "c": b["word"][0].upper(), "word": b["word"].upper(),
                            "locked": bool(b.get("locked"))} for b in m.at.values()],
