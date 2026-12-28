@@ -66,6 +66,8 @@ class Planner:
             return w[0] in q[5:] and self.building(w)
         if q.startswith("same:"):   # another copy of a building already owned
             return w in same_owned(q)
+        if q == "mod":   # a modifier word, to attach to a building
+            return self.lex.pos_of.get(w, "") in ("A", "Q")
         return solver.quest_ok(w, q)
 
     def qword(self, w: str) -> float:
@@ -88,6 +90,8 @@ class Planner:
                         n += 1
             elif q.startswith("tile"):
                 n = sum(w.count(q[4:5]) for w in words)
+            elif q == "mod":
+                n = sum(self.meets(w, q) for w in words)
             elif q.startswith("same:"):   # copies of one building beyond the most owned now
                 own = same_owned(q)
                 done = max(own.values(), default=0)
@@ -126,6 +130,13 @@ class Planner:
                         _quest_sig_cache[(id(lex), "init")] = th
                     for c in set(q[5:]):
                         m |= th[ord(c) - 65]
+                    continue
+                if q == "mod":
+                    hit = _quest_sig_cache.get((id(lex), "mod"))
+                    if hit is None:
+                        hit = np.array([any(lex.pos[i] in ("A", "Q") for i in ws) for ws in lex.sig_words], dtype=bool)
+                        _quest_sig_cache[(id(lex), "mod")] = hit
+                    m |= hit
                     continue
                 if q.startswith("same:"):
                     for w in same_owned(q):

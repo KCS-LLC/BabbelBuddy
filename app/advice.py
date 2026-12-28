@@ -131,6 +131,27 @@ def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[
             out.append((key, weight, rep))
             used.append(("major: " if weight == 2.0 else "") + t + note)
             continue
+        if m := re.search(r"control (\d+) buildings that each hold (\d+) modifiers?", t, re.I):
+            # modifier words: as many as the closest buildings still need to reach N modifiers each
+            k = int(m[2])
+            one_mod = any(re.search(r"starting towers can only hold one mod", str(r), re.I)
+                          for r in board.get("restrictions") or [])
+            needs, have = [], 0
+            for kind, bs in (("T", board.get("towers") or []), ("H", board.get("harvesters") or [])):
+                for b in bs:
+                    if one_mod and kind == "T" and b.get("starting"):
+                        continue   # can never hold 2
+                    n = len(b.get("modifiers") or [])
+                    if n >= k:
+                        have += 1
+                    else:
+                        needs.append(k - n)
+            needs += [k for h in board.get("inventory") or [] if h.get("kind") in ("TOWER", "HARVESTER")]
+            short = int(m[1]) - (int(pr.get("done") or 0) if pr else have)
+            rep = max(1, sum(sorted(needs)[:max(1, short)]))
+            out.append(("mod", weight, rep))
+            used.append(("major: " if weight == 2.0 else "") + t + note + f" — {rep} modifier word{'s' if rep > 1 else ''}")
+            continue
         if BOARD_QUEST.search(t.strip()):
             continue   # board/resource quest (the meta word one is used by the meta word plan)
         if re.search(r"whose definition is", t, re.I):
