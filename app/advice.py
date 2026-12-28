@@ -107,7 +107,9 @@ def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[
         pr = progress.get(t)
         if pr and pr.get("complete"):
             continue
-        weight = 2.0 if t == major or (pr and pr.get("major")) else 1.0
+        # major: quest_progress says so. "quest" is only the first unfinished quest (a minor one
+        # once the major is done), so it's used only when no progress was sent
+        weight = 2.0 if (pr.get("major") if pr else t == major) else 1.0
         n = re.search(r"\b(?:make|use) (\d+)\b|\b(\d+) times\b", t, re.I)
         target = int(n[1] or n[2]) if n else 1
         if pr and pr.get("target"):   # how many are still needed
