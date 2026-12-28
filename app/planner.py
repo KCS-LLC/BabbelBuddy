@@ -8,6 +8,7 @@ Game rules (from the game's code, via the Magic Wand session; not all verified i
   P(vowel) = clamp(0.4 + 0.35 * (0.4 - vowel share of the rack), 0.3, 0.7), 0.4 if empty;
   then a letter by weight within the group.
 """
+import functools
 import random
 import time
 
@@ -25,6 +26,17 @@ _quest_sig_cache: dict = {}
 
 def value(w: str) -> int:
     return sum(SCORES[c] for c in w) * len(w)
+
+
+@functools.lru_cache(maxsize=64)
+def same_owned(q: str) -> dict[str, int]:
+    """The "same:" quest key: buildings owned and how many copies of each."""
+    out = {}
+    for part in q[5:].split(","):
+        w, _, c = part.partition("=")
+        if w:
+            out[w] = int(c or 0)
+    return out
 
 
 class Planner:
@@ -52,6 +64,8 @@ class Planner:
     def meets(self, w: str, q: str) -> bool:
         if q.startswith("init:"):   # a building whose first letter a meta word plan needs
             return w[0] in q[5:] and self.building(w)
+        if q.startswith("same:"):   # another copy of a building already owned
+            return w in same_owned(q)
         return solver.quest_ok(w, q)
 
     def qword(self, w: str) -> float:
@@ -74,6 +88,11 @@ class Planner:
                         n += 1
             elif q.startswith("tile"):
                 n = sum(w.count(q[4:5]) for w in words)
+            elif q.startswith("same:"):   # copies of one building beyond the most owned now
+                own = same_owned(q)
+                done = max(own.values(), default=0)
+                best = max([own.get(w, 0) + list(words).count(w) for w in words if self.building(w)], default=0)
+                n = max(0, best - done)
             else:
                 n = sum(solver.quest_ok(w, q) for w in words)
             cap = (99 if rep else 1) if isinstance(rep, bool) else int(rep)   # how many still count
@@ -107,6 +126,12 @@ class Planner:
                         _quest_sig_cache[(id(lex), "init")] = th
                     for c in set(q[5:]):
                         m |= th[ord(c) - 65]
+                    continue
+                if q.startswith("same:"):
+                    for w in same_owned(q):
+                        key = "".join(sorted(w))
+                        if key in lex.sig_keys:
+                            m[lex.sig_keys.index(key)] = True
                     continue
                 if q.startswith("len") and q[3:].isdigit():
                     m |= lex.sig_len == int(q[3:])

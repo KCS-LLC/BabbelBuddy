@@ -117,6 +117,20 @@ def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[
             rep = target
             note = ""
         key = ""
+        if m := re.search(r"control (\d+) copies of the exact same", t, re.I):
+            # "3 of a kind": copies of one building, placed or held (held ones get placed)
+            own: dict[str, int] = {}
+            for b in [*(board.get("towers") or []), *(board.get("harvesters") or []),
+                      *(h for h in board.get("inventory") or [] if h.get("kind") in ("TOWER", "HARVESTER"))]:
+                w = letters_only(str(b.get("word", "")))
+                if w:
+                    own[w] = own.get(w, 0) + 1
+            best = max(own.values(), default=0)
+            rep = max(1, int(m[1]) - best)
+            key = "same:" + ",".join(f"{w}={c}" for w, c in sorted(own.items()))
+            out.append((key, weight, rep))
+            used.append(("major: " if weight == 2.0 else "") + t + note)
+            continue
         if BOARD_QUEST.search(t.strip()):
             continue   # board/resource quest (the meta word one is used by the meta word plan)
         if re.search(r"whose definition is", t, re.I):
