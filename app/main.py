@@ -458,7 +458,7 @@ _meta_planners: dict = {}
 
 
 @app.get("/api/metaplan")
-def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, le=15)):
+def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, le=15), held_first: bool = False):
     """Meta word plans for the last board Magic Wand sent (needs its map and building positions)."""
     if not MAGIC_WAND:
         raise HTTPException(404, "Not Found")
@@ -483,7 +483,8 @@ def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, 
     res = mp.plan(m, held, letters_only(board.get("rack", "")), lv["tinit"], "mirrored" in relics, limit, max_new,
                   any(re.search(r"only one vowel", r, re.I) for r in board.get("restrictions") or []),
                   next((int(hit[1]) for t in board.get("quests") or [board.get("quest") or ""]
-                        if (hit := re.search(r"meta word of (\d+) or more letters", str(t), re.I))), 0))
+                        if (hit := re.search(r"meta word of (\d+) or more letters", str(t), re.I))), 0),
+                  held_first=held_first)
     return {"grid": {"w": m.w, "h": m.h, "cells": grid.get("cells")},
             "buildings": [{"x": b.get("x"), "y": b.get("y"), "c": b["word"][0].upper(), "word": b["word"].upper(),
                            "locked": bool(b.get("locked"))} for b in m.at.values()],

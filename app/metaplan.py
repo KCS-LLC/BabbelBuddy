@@ -144,11 +144,12 @@ class MetaPlanner:
     def plan(self, m: Map, held: list[str], rack: str = "", tinit: str = "", mirrored: bool = False,
              limit: int = 10, max_new: int = 6, one_vowel: bool = False, quest_len: int = 0,
              time_limit: float = 3.0, through: set | None = None, only_horiz: bool | None = None,
-             cross: bool = True) -> dict:
+             cross: bool = True, held_first: bool = False) -> dict:
         """`quest_len`: the level's quest "spell a meta word of N or more letters" (0 = none):
         plans that meet it rank first. `through`/`only_horiz`: only lines through these spots, in
         that direction (for crossings). `cross`: also find, for the top plans, a word that
-        crosses each one later."""
+        crosses each one later. `held_first`: plans that place inventory buildings come first, a
+        few for each held letter, even short low-value words (a held building does nothing unplaced)."""
         t0 = time.monotonic()
         args = (rack, tinit, mirrored, 2, max_new, one_vowel, quest_len)
         active = self.active(m, mirrored)
@@ -158,6 +159,7 @@ class MetaPlanner:
                 in_active[(c["x"], c["y"], a["dir"])] = a
         builds = self.rack_builds(rack, tinit)
         held_letters = [w[0].upper() for w in held if w]
+        held_set = sorted(set(held_letters)) if held_first else []
         # tower initials already used, on "start with different letters" levels: harvesters only
         self.cost = cost = np.array([LETTER_COST.get(chr(65 + i), 1.0) * (2.0 if chr(65 + i) in tinit else 1.0)
                                      for i in range(26)], dtype=np.float32)
@@ -192,6 +194,9 @@ class MetaPlanner:
                     best = seen_pat.get(pat)
                     if best is None:
                         best = self.match(pat, quick, mirrored)
+                        for c in held_set:   # and the best words that use this held letter
+                            if "" in pat:
+                                best = best + self.match(pat, quick, mirrored, must=c)
                         seen_pat[pat] = best
                     for w, gain, effort, rev in best:
                         cands.append((horiz, spots, w, gain, effort, rev))
@@ -207,12 +212,13 @@ class MetaPlanner:
             gain_net = gain - sum(a["gain"] for a in replaced.values())
             if gain_net <= 0:
                 continue
-            effort = self.effort([c for c, s in zip(letters, spots) if s not in m.at], held_letters, builds)[0]
+            effort, src = self.effort([c for c, s in zip(letters, spots) if s not in m.at], held_letters, builds)
+            held_used = [c for c, s in zip([c for c, s in zip(letters, spots) if s not in m.at], src) if s == "held"]
             breaks = [a["word"] for a in self.broken(m, spots, horiz, active)]
             out.append({"word": w, "dir": d, "rev": rev, "spots": spots, "letters": letters,
                         "gain": round(gain_net), "effort": round(effort, 1), "breaks": breaks,
                         "replaces": [a["word"] for a in replaced.values()],
-                        "quest": bool(quest_len and len(w) >= quest_len),
+                        "quest": bool(quest_len and len(w) >= quest_len), "held_used": held_used,
                         "score": gain_net / (1 + effort) * (0.5 if breaks else 1.0)})
         # a line on open ground could go anywhere: put it near the buildings (or the middle of
         # the buildable ground) rather than in a corner
@@ -227,6 +233,21 @@ class MetaPlanner:
             return (sx - cx) ** 2 + (sy - cy) ** 2
 
         out.sort(key=lambda p: (not p["quest"], -round(p["score"], 3), dist(p)))
+        if held_set:
+            # a few plans for each held letter first (easiest to finish), then the rest by held used
+            first, picked = [], set()
+            easy = sorted(range(len(out)), key=lambda k: (out[k]["effort"], -out[k]["score"], dist(out[k])))
+            for c in held_set:   # the easiest lines to finish that place it
+                n = 0
+                for k in easy:
+                    p = out[k]
+                    if c in p["held_used"] and k not in picked and p["word"] not in {q["word"] for q in first}:
+                        first.append(p); picked.add(k); n += 1
+                        if n == 3:
+                            break
+            rest = [p for k, p in enumerate(out) if k not in picked]
+            rest.sort(key=lambda p: (-len(p["held_used"]), not p["quest"], -round(p["score"], 3), dist(p)))
+            out = first + rest
         plans, seen, per_line = [], set(), {}
         for p in out:
             fresh = not any(s in m.at for s in p["spots"])
@@ -264,8 +285,9 @@ class MetaPlanner:
         return [{"word": q["word"], "dir": q["dir"], "gain": q["gain"], "new": q["new"],
                  "cells": q["cells"]} for q in sub["plans"]]
 
-    def match(self, pat: tuple, cost: np.ndarray, mirrored: bool, k: int = 8) -> list:
-        """The best few words for a line pattern ("" = empty spot): (word, gain, effort, reversed)."""
+    def match(self, pat: tuple, cost: np.ndarray, mirrored: bool, k: int = 8, must: str = "") -> list:
+        """The best few words for a line pattern ("" = empty spot): (word, gain, effort, reversed).
+        `must`: only words with this letter on an empty spot."""
         n = len(pat)
         if n not in self.by_len:
             return []
@@ -280,6 +302,8 @@ class MetaPlanner:
                     ok &= arr[:, i] == ord(c) - 65
                 else:
                     empty.append(i)
+            if must:
+                ok &= (arr[:, empty] == ord(must) - 65).any(axis=1) if empty else False
             idx = np.flatnonzero(ok)
             if not len(idx):
                 continue
@@ -326,7 +350,7 @@ class MetaPlanner:
         return {"word": p["word"], "dir": p["dir"], "rev": p["rev"], "gain": p["gain"], "effort": p["effort"],
                 "breaks": p["breaks"], "replaces": p["replaces"], "cells": cells,
                 "new": len(need), "later": sum(c["have"] == "later" for c in need),
-                "fresh": len(need) == len(cells), "quest": p["quest"]}
+                "fresh": len(need) == len(cells), "quest": p["quest"], "held_used": p.get("held_used", [])}
 
     def active(self, m: Map, mirrored: bool) -> list[dict]:
         """Meta words the board spells now."""

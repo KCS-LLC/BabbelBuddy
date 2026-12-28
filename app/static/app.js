@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max", "mp-prio"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
@@ -1221,7 +1221,7 @@ async function mpGo() {
   if ($("#wand").classList.contains("hidden")) return;
   const seq = ++mpSeq;
   let d;
-  try { d = await (await fetch("/api/metaplan?max_new=" + $("#mp-max").value, {cache: "no-store"})).json(); } catch { d = null; }
+  try { d = await (await fetch("/api/metaplan?max_new=" + $("#mp-max").value + ($("#mp-prio").value === "held" ? "&held_first=true" : ""), {cache: "no-store"})).json(); } catch { d = null; }
   if (seq !== mpSeq) return;
   const box = $("#mp-box");
   box.classList.toggle("hidden", !d?.grid);
@@ -1251,6 +1251,11 @@ function mpRender() {
   if (d.active.length) out.append(el("div", "hint ok", "Meta words now: " +
     d.active.map(a => `${a.word} (${a.dir}, ~${a.gain})`).join(" · ")));
   if (!d.plans.length) out.append(el("div", "hint", "No line on the map can make a meta word with that many new buildings."));
+  if ($("#mp-prio").value === "held" && d.held.length) {
+    const used = new Set(d.plans.flatMap(p => p.held_used || []));
+    const none = [...new Set(d.held.map(h => h[0].toUpperCase()))].filter(c => !used.has(c));
+    if (none.length) out.append(el("div", "hint warn", `No line found for ${none.join(", ")} from inventory: try more new buildings.`));
+  }
   const held = [...d.held];
   d.plans.forEach((p, i) => {
     const b = el("button", "mp-row" + (i === mpSel ? " sel" : ""));
@@ -1259,7 +1264,7 @@ function mpRender() {
     if (p.quest) w.append(el("span", "rack", "★"));
     const at = p.cells[0];
     b.append(w, el("small", null, ` ${p.dir === "row" ? "row" : "column"}${p.fresh ? " on open ground" : ` from ${at.x},${at.y}`}` +
-      ` · gain ~${p.gain} · ${p.new} new` + (p.replaces.length ? ` · replaces ${p.replaces.join(", ")}` : "") +
+      ` · gain ~${p.gain} · ${p.new} new` + ((p.held_used || []).length ? ` · places ${p.held_used.join("")} from inventory` : "") + (p.replaces.length ? ` · replaces ${p.replaces.join(", ")}` : "") +
       (p.breaks.length ? ` · breaks ${p.breaks.join(", ")}` : "")));
     if (i === mpSel) {
       const pool = [...held];
@@ -1341,6 +1346,7 @@ function mpDraw() {
 }
 $("#mp-go").onclick = mpGo;
 $("#mp-max").addEventListener("change", () => { save(); mpGo(); });
+$("#mp-prio").addEventListener("change", () => { save(); mpGo(); });
 
 $("#plan-go").onclick = planGo;
 $("#plan-close").onclick = () => $("#plan-box").classList.add("hidden");
