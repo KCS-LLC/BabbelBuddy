@@ -95,10 +95,62 @@ QUEST_TEXTS = [
 BOARD_QUEST = re.compile(r"^(control|spell a meta word|have \d+|mine \d+)", re.I)
 
 
-def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[str, float, bool]], list[str], list[str]]:
+def _spell(word: str, rack: str, times: int = 1) -> str:
+    """Letters the rack lacks to spell `word` `times` times ("" = it can)."""
+    miss = ""
+    for c in sorted(set(word)):
+        short = word.count(c) * times - rack.count(c)
+        miss += c * max(0, short)
+    return miss
+
+
+def _names(ws: list[str], n: int = 4) -> str:
+    return ", ".join(ws[:n]) + (f" (+{len(ws) - n} more)" if len(ws) > n else "")
+
+
+def copies_tip(own: dict[str, int], target: int, rack: str) -> str:
+    """How to get N copies of one building, from what's owned and the rack."""
+    if not own:
+        return "Spell the same tower or harvester word several times; short ones are easiest."
+    best = max(own.values())
+    lead = sorted(w for w, c in own.items() if c == best)
+    tips = []
+    for w in lead[:3]:
+        k = target - best
+        miss = _spell(w, rack, k)
+        if not miss:
+            tips.append(f"Spell {w} {'once more' if k == 1 else f'{k} more times'} to finish (you have {best}).")
+        else:
+            pool, keep = list(rack), []
+            for c in w:   # the word's letters the rack has (each tile once)
+                if c in pool:
+                    pool.remove(c)
+                    keep.append(c)
+            tips.append(f"You have {best} {w}; {'another' if k == 1 else f'{k} more'} needs {', '.join(miss)} "
+                        f"(not on your rack), so no play this turn finishes it."
+                        + (f" To chase it, stage {', '.join(keep)} so the reroll keeps them, and hope for "
+                           f"{'an ' if miss[0] in 'AEFHILMNORSX' else 'a '}{miss[0]}" + (" and more" if len(miss) > 1 else "")
+                           + ", if no other quest needs those letters more." if keep and k == 1 else ""))
+    if best >= 2:
+        return " ".join(tips)
+    twice = [w for w, c in own.items() if not _spell(w, rack, 2)]
+    once = [w for w, c in own.items() if not _spell(w, rack) and w not in twice]
+    if twice:
+        tips.append(f"Spelling one you have twice more finishes it: {_names(sorted(twice, key=len))}.")
+    elif once:
+        tips.append(f"A second copy now gets you closer: {_names(sorted(once, key=len))}.")
+    return " ".join(tips)
+
+
+def board_quests(board: dict, prefs: dict, extra: str = "", rack: str = "",
+                 tips: list | None = None) -> tuple[list[tuple[str, float, bool]], list[str], list[str]]:
     """The upload's quests as (key, weight, how many still count): the major quest counts double,
     a quest asking for several words counts each one it still needs (from quest_progress if sent). Also the texts aimed at, and those not understood.
-    `extra`: a quest chosen on the page, added if not already there."""
+    `extra`: a quest chosen on the page, added if not already there. `tips`: if given, gets a
+    hint for each text aimed at ("" if it needs none), for quests whose best play isn't obvious."""
+    rack = letters_only(rack or board.get("rack", ""))
+    if tips is None:
+        tips = []
     major = str(board.get("quest") or "")
     texts = list(dict.fromkeys([t for t in [major, *(board.get("quests") or [])] if t]))
     progress = {str(p.get("text")): p for p in board.get("quest_progress") or [] if isinstance(p, dict)}
@@ -132,27 +184,50 @@ def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[
             key = "same:" + ",".join(f"{w}={c}" for w, c in sorted(own.items()))
             out.append((key, weight, rep))
             used.append(("major: " if weight == 2.0 else "") + t + note)
+            tips.append(copies_tip(own, int(m[1]), rack))
             continue
         if m := re.search(r"control (\d+) buildings that each hold (\d+) modifiers?", t, re.I):
             # modifier words: as many as the closest buildings still need to reach N modifiers each
             k = int(m[2])
             one_mod = any(re.search(r"starting towers can only hold one mod", str(r), re.I)
                           for r in board.get("restrictions") or [])
-            needs, have = [], 0
+            needs, have = [], 0   # (modifiers still needed, building)
             for kind, bs in (("T", board.get("towers") or []), ("H", board.get("harvesters") or [])):
                 for b in bs:
                     if one_mod and kind == "T" and b.get("starting"):
                         continue   # can never hold 2
                     n = len(b.get("modifiers") or [])
+                    name = letters_only(str(b.get("word", "")))
                     if n >= k:
                         have += 1
                     else:
-                        needs.append(k - n)
-            needs += [k for h in board.get("inventory") or [] if h.get("kind") in ("TOWER", "HARVESTER")]
-            short = int(m[1]) - (int(pr.get("done") or 0) if pr else have)
-            rep = max(1, sum(sorted(needs)[:max(1, short)]))
+                        mods = ", ".join(letters_only(x) for x in b.get("modifiers") or [])
+                        needs.append((k - n, name + (f" (has {mods})" if mods else "")))
+            needs += [(k, letters_only(str(h.get("word", ""))) + " (in inventory)")
+                      for h in board.get("inventory") or [] if h.get("kind") in ("TOWER", "HARVESTER")]
+            needs.sort(key=lambda x: x[0])
+            short = max(1, int(m[1]) - (int(pr.get("done") or 0) if pr else have))
+            pick = needs[:short]
+            rep = max(1, sum(n for n, _ in pick))
             out.append(("mod", weight, rep))
-            used.append(("major: " if weight == 2.0 else "") + t + note + f" — {rep} modifier word{'s' if rep > 1 else ''}")
+            used.append(("major: " if weight == 2.0 else "") + t + note)
+            if pick:
+                parts = []
+                for n in sorted({n for n, _ in pick}):
+                    cnt = sum(1 for x, _ in pick if x == n)
+                    pool = [b for x, b in needs if x == n]
+                    if cnt == len(pool) or len(pool) == 1:
+                        parts.append(" and ".join(f"{n} on {b}" for b in pool[:cnt]))
+                    else:
+                        parts.append(f"{n} each on {cnt} of {_names(pool)}" if cnt > 1 else f"{n} on one of {_names(pool)}")
+                tip = (f"{rep} modifier word{'s' if rep > 1 else ''} finish it: " + "; then ".join(parts) + ". "
+                       "Put a building's modifiers on the same building, not spread across several. "
+                       "More modifier words than that add nothing to this quest.")
+                if one_mod:
+                    tip += " Starting towers are left out: on this level they hold only one."
+            else:
+                tip = "No building can reach that many modifiers: place a new tower or harvester first."
+            tips.append(tip)
             continue
         if BOARD_QUEST.search(t.strip()):
             continue   # board/resource quest (the meta word one is used by the meta word plan)
@@ -177,6 +252,13 @@ def board_quests(board: dict, prefs: dict, extra: str = "") -> tuple[list[tuple[
             continue
         out.append((key, weight, rep))
         used.append(("major: " if weight == 2.0 else "") + t + note)
+        need = "Y" if key == "yonly" else key[4] if key.startswith("tile") else ""
+        if key.startswith("word:") and rack and _spell(key[5:], rack):
+            tips.append(f"{key[5:]} needs {', '.join(_spell(key[5:], rack))}, not on your rack: keep its letters staged through the reroll.")
+        elif need and rack and need not in rack:
+            tips.append(f"Needs {'an' if need in 'AEFHILMNORSX' else 'a'} {need}; none on your rack, so no play this turn helps it.")
+        else:
+            tips.append("")
     if extra and extra != "kind3" and extra not in {k for k, _, _ in out}:
         out.append((extra, 1.0, 99))
     return out, used, unknown

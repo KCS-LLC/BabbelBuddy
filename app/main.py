@@ -240,12 +240,12 @@ def plan(req: PlanReq):
     flt = make_filters(req.min_len, req.max_len, req.pos, req.exclude_nouns, req.quest, req.restrict,
                        req.prefer, req.effects, req.need, req.harv, req.tinit, req.tlen, req.mlen)
     quest = flt.quest if flt.quest != "kind3" else ""
-    quests, used, unknown = None, [], []
+    quests, used, unknown, tips = None, [], [], []
     if req.board_quests and MAGIC_WAND:
         board = read_json(BOARD_FILE) or {}
         quests, used, unknown = advice.board_quests(
             board, {"mystery_guess": req.mystery_guess, "mystery_def": req.mystery_def,
-                    "mystery_auto": req.mystery_auto}, quest)
+                    "mystery_auto": req.mystery_auto}, quest, rack=rack, tips=tips)
     rank = req.rank
     if rank == "meta":
         quests = advice.with_meta(quests if quests is not None else [(quest, 1.0, True)] if quest else [],
@@ -257,7 +257,7 @@ def plan(req: PlanReq):
     res = pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
                   can_reroll=req.can_reroll, rank=rank)
     return {**res, "quests": [{"key": k, "weight": w, "left": r} for k, w, r in pl.quests],
-            "quests_used": used, "quests_unknown": unknown}
+            "quests_used": used, "quests_unknown": unknown, "quest_tips": tips}
 
 
 @app.get("/api/meta")

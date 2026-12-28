@@ -1188,7 +1188,17 @@ async function planGo() {
       : body.meta_need ? `Meta plan ${p.word}: buildings starting with ${[...body.meta_need].join(", ")} come first (★). Pick another plan in the Meta word panel to change it.`
       : `Meta plan ${p.word} needs nothing more from your rack: place it from inventory.`));
   }
-  if (q) out.append(el("div", "hint ok", "★ Aiming at: " + names.filter(n => !n.startsWith("init:")).join(" · ")));
+  if (q) {   // each quest on its line, with a tip when the best play isn't obvious
+    const tips = d.quest_tips || [];
+    const box = el("div", "hint ok quest-aim", "★ Aiming at:");
+    names.forEach((n, i) => {
+      if (n.startsWith("init:")) return;
+      const row = el("div", "quest-line", n);
+      if (tips[i]) row.append(el("div", "quest-tip", tips[i]));
+      box.append(row);
+    });
+    out.append(box);
+  }
   if ((d.quests_unknown || []).length) out.append(el("div", "hint warn", "Not aimed at (not recognised): " + d.quests_unknown.join(" · ")));
   out.append(el("div", "hint", "Value = letter points × length (the unit's stat budget). " +
     "\"After\" is the average from one free reroll of the tiles left, played as well as a quick search can." +
