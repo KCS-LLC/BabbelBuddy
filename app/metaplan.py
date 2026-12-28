@@ -159,7 +159,8 @@ class MetaPlanner:
                 in_active[(c["x"], c["y"], a["dir"])] = a
         builds = self.rack_builds(rack, tinit)
         held_letters = [w[0].upper() for w in held if w]
-        held_set = sorted(set(held_letters)) if held_first else []
+        # inventory letters: the easiest lines for each are always listed (not for crossings)
+        held_set = sorted(set(held_letters)) if cross else []
         # tower initials already used, on "start with different letters" levels: harvesters only
         self.cost = cost = np.array([LETTER_COST.get(chr(65 + i), 1.0) * (2.0 if chr(65 + i) in tinit else 1.0)
                                      for i in range(26)], dtype=np.float32)
@@ -245,11 +246,18 @@ class MetaPlanner:
                         first.append(p); picked.add(k); n += 1
                         if n == 3:
                             break
-            rest = [p for k, p in enumerate(out) if k not in picked]
-            rest.sort(key=lambda p: (-len(p["held_used"]), not p["quest"], -round(p["score"], 3), dist(p)))
-            out = first + rest
+            for p in first:
+                p["for_held"] = True
+            if held_first:
+                rest = [p for k, p in enumerate(out) if k not in picked]
+                rest.sort(key=lambda p: (-len(p["held_used"]), not p["quest"], -round(p["score"], 3), dist(p)))
+                out = first + rest
+            else:   # best plans first; the inventory lines still come after them
+                out = out + first
         plans, seen, per_line = [], set(), {}
         for p in out:
+            if len(plans) >= limit and not p.get("for_held"):
+                continue
             fresh = not any(s in m.at for s in p["spots"])
             # the same word on open ground is one plan wherever it goes: list it once (the nearest)
             key = (p["word"],) if fresh else (p["word"], p["dir"], p["spots"][0])
@@ -260,8 +268,6 @@ class MetaPlanner:
             if line:
                 per_line[line] = per_line.get(line, 0) + 1
             plans.append(self.detail(m, p, held_letters, builds))
-            if len(plans) == limit:
-                break
         if cross:   # and later, a second meta word crossing each of the top plans
             for p in plans[:6]:
                 if time.monotonic() - t0 > time_limit * 2:
@@ -350,7 +356,8 @@ class MetaPlanner:
         return {"word": p["word"], "dir": p["dir"], "rev": p["rev"], "gain": p["gain"], "effort": p["effort"],
                 "breaks": p["breaks"], "replaces": p["replaces"], "cells": cells,
                 "new": len(need), "later": sum(c["have"] == "later" for c in need),
-                "fresh": len(need) == len(cells), "quest": p["quest"], "held_used": p.get("held_used", [])}
+                "fresh": len(need) == len(cells), "quest": p["quest"], "held_used": p.get("held_used", []),
+                "for_held": bool(p.get("for_held"))}
 
     def active(self, m: Map, mirrored: bool) -> list[dict]:
         """Meta words the board spells now."""

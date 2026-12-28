@@ -1251,10 +1251,26 @@ function mpRender() {
   if (d.active.length) out.append(el("div", "hint ok", "Meta words now: " +
     d.active.map(a => `${a.word} (${a.dir}, ~${a.gain})`).join(" · ")));
   if (!d.plans.length) out.append(el("div", "hint", "No line on the map can make a meta word with that many new buildings."));
-  if ($("#mp-prio").value === "held" && d.held.length) {
-    const used = new Set(d.plans.flatMap(p => p.held_used || []));
-    const none = [...new Set(d.held.map(h => h[0].toUpperCase()))].filter(c => !used.has(c));
-    if (none.length) out.append(el("div", "hint warn", `No line found for ${none.join(", ")} from inventory: try more new buildings.`));
+  if (d.held.length) {   // where each held tower or harvester can go (always shown)
+    const box = el("div", "mp-next mp-inv", "Place from inventory: ");
+    const letters = [...new Set(d.held.map(h => h[0].toUpperCase()))];
+    letters.forEach((c, n) => {
+      if (n) box.append(" · ");
+      const names = d.held.filter(h => h[0].toUpperCase() === c).map(h => h.toUpperCase()).join(", ");
+      box.append(el("b", null, `${names}: `));
+      const opts = d.plans.map((p, i) => [p, i]).filter(([p]) => p.for_held && (p.held_used || []).includes(c));
+      if (!opts.length) { box.append(el("span", "warn", "no line found (try more new buildings)")); return; }
+      opts.forEach(([p, i], k) => {
+        const cell = p.cells.find(q => q.have === "held" && q.c === c);
+        const s = el("span", "mp-cross" + (i === mpSel ? " sel" : ""),
+          `${p.word} at ${cell.x},${cell.y} (${p.new - p.held_used.length ? p.new - p.held_used.length + " more to build" : "complete"})`);
+        s.title = "Show this plan on the map";
+        s.onclick = () => { const moved = mpSel !== i; mpCross = 0; mpSel = i; mpRender(); if (moved) mpChosen(); };
+        if (k) box.append(", ");
+        box.append(s);
+      });
+    });
+    out.append(box);
   }
   const held = [...d.held];
   d.plans.forEach((p, i) => {

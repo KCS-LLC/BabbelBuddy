@@ -110,6 +110,18 @@ def write_blocked(words: set[str]) -> None:
 
 
 app = FastAPI(title="Babble Helper")
+
+
+@app.middleware("http")
+async def revalidate(request, call_next):
+    """The page and its scripts: browsers ask for a newer copy on every load (no stale app.js
+    after an update)."""
+    resp = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 
 
