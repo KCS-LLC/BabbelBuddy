@@ -1209,7 +1209,8 @@ async function planGo() {
   d.plans.forEach((p, i) => {
     const row = el("div", "plan-row" + (i === 0 ? " top" : ""));
     const qw = new Set(p.quest_words || []);
-    row.append(el("span", "pw", p.words.length ? "Play " + p.words.map(w => qw.has(w) ? w + "★" : w).join(" + ") : "Play nothing"),
+    const hits = w => (p.quest_hits?.[w] || []).length ? ` (${p.quest_hits[w].join(", ")})` : "";
+    row.append(el("span", "pw", p.words.length ? "Play " + p.words.map(w => qw.has(w) ? w + "★" + hits(w) : w).join(" + ") : "Play nothing"),
                el("small", null, p.words.length ? `(${p.now}${q && p.q ? `, quest ${p.q}` : ""})` : ""));
     if (p.keep) row.append(el("span", null, `· keep ${p.keep} (stage it before rerolling)`));
     row.append(el("span", null, p.reroll ? `· reroll ${p.reroll} → ~${p.after}` : p.left ? "· keep the rest" : "· rack clear!"),

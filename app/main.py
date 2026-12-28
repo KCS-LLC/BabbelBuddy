@@ -256,6 +256,17 @@ def plan(req: PlanReq):
                          req.no_dupes, req.minted, quests=quests)
     res = pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
                   can_reroll=req.can_reroll, rank=rank)
+    for p in res.get("plans", []):   # which quests each word counts for (no more than each still needs)
+        hits: dict[str, list[str]] = {}
+        for k, _, left in pl.quests:
+            if k == "clear":
+                continue
+            cap = (99 if left else 1) if isinstance(left, bool) else int(left)
+            for w in sorted(p.get("words", []), key=lambda w: sum(pl.meets(w, q) for q, _, _ in pl.quests)):
+                if cap and pl.meets(w, k):   # words that meet fewer quests take it first
+                    hits.setdefault(w, []).append(advice.quest_label(k))
+                    cap -= 1
+        p["quest_hits"] = hits
     return {**res, "quests": [{"key": k, "weight": w, "left": r} for k, w, r in pl.quests],
             "quests_used": used, "quests_unknown": unknown, "quest_tips": tips}
 

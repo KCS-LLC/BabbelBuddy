@@ -142,6 +142,17 @@ def copies_tip(own: dict[str, int], target: int, rack: str) -> str:
     return " ".join(tips)
 
 
+def quest_label(key: str) -> str:
+    """A short name for a quest key, for marking which quest a word is for."""
+    for pre, f in (("len", lambda v: f"exactly {v} letters"), ("min", lambda v: f"{v}+ letters"),
+                   ("pts", lambda v: f"{v}+ points"), ("tile", lambda v: f"'{v}' tiles"),
+                   ("word:", lambda v: "the word"), ("init:", lambda v: "meta plan"),
+                   ("same:", lambda v: "3 of a kind")):
+        if key.startswith(pre):
+            return f(key[len(pre):])
+    return {"mod": "modifier", "clear": "rack clear", "pair2": "two pairs"}.get(key, solver.QUESTS.get(key, key))
+
+
 def board_quests(board: dict, prefs: dict, extra: str = "", rack: str = "",
                  tips: list | None = None) -> tuple[list[tuple[str, float, bool]], list[str], list[str]]:
     """The upload's quests as (key, weight, how many still count): the major quest counts double,
