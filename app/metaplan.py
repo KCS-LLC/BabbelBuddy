@@ -424,11 +424,15 @@ def _unit(lex, w: str) -> dict:
         return {}
 
 
-def deletions(lex, board: dict, active: list[dict], limit: int = 6) -> list[dict]:
+def deletions(lex, board: dict, active: list[dict], limit: int = 6, held: list[str] | None = None,
+              protect_meta: bool = True) -> list[dict]:
     """Buildings to delete, best first: harvesters with nothing to harvest in reach, then the
     weakest buildings (damage dealt this level if Magic Wand sends it, else stat budget with
     modifiers). Each says what comes back (modifiers; letters with the "frugal" relic) and which
-    meta word it would break."""
+    meta word it would break. A building in a meta word is never suggested, unless a held tower
+    or harvester has the same first letter and at least its stat budget: then it's a swap (delete,
+    place the held one on the same cell, the meta word stays; the modifiers come back to reuse)."""
+    held_b = sorted(((float(_unit(lex, h).get("budget") or 0), h.upper()) for h in held or []), reverse=True)
     relics = [str(r).lower() for r in board.get("relics") or []]
     frugal = "frugal" in relics
     nodes = board.get("nodes")
@@ -504,6 +508,17 @@ def deletions(lex, board: dict, active: list[dict], limit: int = 6) -> list[dict
             r["rank"] = 1
         else:
             continue
+        if r["breaks"]:   # in a meta word: only as a swap for a held building with its letter (or unprotected)
+            base = float(_unit(lex, r["word"]).get("budget") or 0)
+            swap = next((h for b, h in held_b if h[0] == r["word"][0] and b >= base), None)
+            if not swap:
+                if protect_meta:
+                    continue
+                out.append(r)   # listed with its "breaks" warning
+                continue
+            r["swap"] = swap
+            r["why"] += f"; swap in your held {swap} on the same cell (same letter, keeps {', '.join(r['breaks'])})"
+            r["breaks"] = []
         out.append(r)
     out.sort(key=lambda r: (r["rank"], bool(r["breaks"]) or bool(r["quest"]), r["ratio"]))
     return out[:limit]

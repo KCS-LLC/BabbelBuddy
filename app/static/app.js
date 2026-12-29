@@ -1250,7 +1250,7 @@ async function mpGo() {
   if ($("#wand").classList.contains("hidden")) return;
   const seq = ++mpSeq;
   let d;
-  try { d = await (await fetch("/api/metaplan?max_new=" + $("#mp-max").value + ($("#mp-prio").value === "held" ? "&held_first=true" : "") + ($("#mp-del").value ? "&deletions=true" : ""), {cache: "no-store"})).json(); } catch { d = null; }
+  try { d = await (await fetch("/api/metaplan?max_new=" + $("#mp-max").value + ($("#mp-prio").value === "held" ? "&held_first=true" : "") + ($("#mp-del").value ? "&deletions=true" : "") + ($("#mp-del").value === "all" ? "&meta_too=true" : ""), {cache: "no-store"})).json(); } catch { d = null; }
   if (seq !== mpSeq) return;
   const box = $("#mp-box");
   box.classList.toggle("hidden", !d?.grid);
@@ -1284,6 +1284,7 @@ function mpRender() {
     const box = el("div", "mp-next mp-del", $("#mp-del").value ? "Delete (in prep): "
       : "Delete (in prep) to make room for what you hold: ");
     if (!d.deletions.length) box.append("nothing stands out as weak" + (d.nodes_sent ? "" : " (harvester reach not checked)") + ".");
+    if ($("#mp-del").value !== "all") box.append(el("div", "hint", "Buildings in a meta word are left out unless you hold a tower or harvester with the same letter and at least its strength to swap in (choose \"meta words too\" to see them)."));
     d.deletions.forEach((r, k) => {
       const back = [r.mods.length ? `${r.mods.join(", ")} back to inventory` : "",
                     r.letters_back ? `${r.letters_back} random letters of ${r.word} (frugal)` : ""].filter(Boolean).join("; ");

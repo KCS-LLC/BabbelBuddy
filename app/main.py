@@ -487,7 +487,7 @@ _meta_planners: dict = {}
 
 @app.get("/api/metaplan")
 def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, le=15), held_first: bool = False,
-             deletions: bool = False):
+             deletions: bool = False, meta_too: bool = False):
     """Meta word plans for the last board Magic Wand sent (needs its map and building positions)."""
     if not MAGIC_WAND:
         raise HTTPException(404, "Not Found")
@@ -520,7 +520,7 @@ def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, 
                            "locked": bool(b.get("locked"))} for b in m.at.values()],
             "held": held, "build_room": room,
             # shown when asked, and always when held buildings can't be placed (no free slot)
-            "deletions": metaplan_mod.deletions(lex, board, res["active"])
+            "deletions": metaplan_mod.deletions(lex, board, res["active"], held=held, protect_meta=not meta_too)
             if deletions or (held and room["placed"] + len(held) > room["limit"]) else None,
             "nodes_sent": isinstance(board.get("nodes"), list),
             "dmg_sent": any("dmg_dealt" in b for b in board.get("towers") or []),
