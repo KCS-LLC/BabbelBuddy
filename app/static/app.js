@@ -1091,7 +1091,10 @@ async function wandPoll() {
   let d = null;
   try { d = await (await fetch("/api/board", {cache: "no-store"})).json(); } catch { /* server busy or restarting */ }
   if (d && d.received_at && d.received_at !== wandSeen && $("#wand-live").checked) await boardLoad(d);
-  else wandStatus(d, false);
+  else {
+    wandStatus(d, false);
+    if (d?.received_at && d.received_at !== mpSeen && syncMystery(d) && clean($("#letters").value)) go();
+  }
   // the meta word plan only reads the server's board, so it follows every upload, Live or not
   if (d?.received_at && d.received_at !== mpSeen) { mpSeen = d.received_at; mpGo(); }
   wandTimer = setTimeout(wandPoll, WAND_EVERY);
@@ -1100,6 +1103,17 @@ $("#wand-live").addEventListener("change", e => {
   localStorage.setItem("babble-live", e.target.checked ? "1" : "0");
   wandPoll();
 });
+// an open mystery-word quest (the major one if several); a new definition clears the old guess.
+// Follows every upload, Live or not (it only shows the definition and the auto-solve box)
+function syncMystery(d) {
+  const myst = (d.mystery || []).find(m => m.major) || (d.mystery || [])[0] || null;
+  const was = JSON.stringify(mystery);
+  if (myst?.definition !== mystery?.definition) { $("#mystery-guess").value = ""; $("#mystery-list").replaceChildren(); }
+  if (!myst) $("#mystery-auto").checked = false;
+  mystery = myst ? {definition: myst.definition || "", length: +myst.length || 0, answer: myst.answer || ""} : null;
+  renderMystery(); syncQuestSort(); save();
+  return JSON.stringify(mystery) !== was;
+}
 async function boardLoad(given) {
   let d = given instanceof Event ? null : given;
   if (!d) try { d = await (await fetch("/api/board", {cache: "no-store"})).json(); } catch { d = null; }
@@ -1133,12 +1147,7 @@ async function boardLoad(given) {
   const sameLevel = rulesKey === localStorage.getItem("babble-rules");
   const rules = sameLevel ? refreshBuiltRules(d.restrictions || [], d) : applyLevelRules(d.restrictions || [], d);
   localStorage.setItem("babble-rules", rulesKey);
-  // an open mystery-word quest (the major one if several); a new definition clears the old guess
-  const myst = (d.mystery || []).find(m => m.major) || (d.mystery || [])[0] || null;
-  if (myst?.definition !== mystery?.definition) { $("#mystery-guess").value = ""; $("#mystery-list").replaceChildren(); }
-  if (!myst) $("#mystery-auto").checked = false;
-  mystery = myst ? {definition: myst.definition || "", length: +myst.length || 0, answer: myst.answer || ""} : null;
-  renderMystery(); syncQuestSort(); save();
+  syncMystery(d);
   await boardCheck();
   const out = $("#board-out");
   const notes = [];
