@@ -113,8 +113,14 @@ def copies_tip(own: dict[str, int], target: int, rack: str) -> str:
     if not own:
         return "Spell the same tower or harvester word several times; short ones are easiest."
     best = max(own.values())
-    lead = sorted(w for w, c in own.items() if c == best)
+    # any building the rack can spell enough more times to reach the target, fewest spellings first
+    finish = sorted((target - c, len(w), w) for w, c in own.items() if c < target and not _spell(w, rack, target - c))
     tips = []
+    if finish:
+        tips.append("Finish it this turn: spell " + ", or ".join(
+            f"{w} {'once more' if k == 1 else f'{k} more times'} (you have {target - k})" for k, _, w in finish[:3]) + ".")
+        return " ".join(tips)
+    lead = sorted(w for w, c in own.items() if c == best)
     for w in lead[:3]:
         k = target - best
         miss = _spell(w, rack, k)

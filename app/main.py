@@ -273,7 +273,13 @@ def plan(req: PlanReq):
             if k == "clear":
                 continue
             cap = (99 if left else 1) if isinstance(left, bool) else int(left)
-            for w in sorted(p.get("words", []), key=lambda w: sum(pl.meets(w, q) for q, _, _ in pl.quests)):
+            ws = sorted(set(p.get("words", [])), key=lambda w: sum(pl.meets(w, q) for q, _, _ in pl.quests))
+            if k.startswith("same:"):   # the copies quest: the building with the most copies after this plan
+                own = planner.same_owned(k)
+                ws.sort(key=lambda w: -(own.get(w, 0) + p["words"].count(w)))
+                lead = max(own.values(), default=0)   # labelled only if it passes the copies you lead with
+                ws = [w for w in ws if own.get(w, 0) + p["words"].count(w) > lead][:1]
+            for w in ws:
                 if cap and pl.meets(w, k):   # words that meet fewer quests take it first
                     hits.setdefault(w, []).append(advice.quest_label(k))
                     cap -= 1

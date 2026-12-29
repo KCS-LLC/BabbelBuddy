@@ -116,6 +116,17 @@ class Planner:
                 done = max(own.values(), default=0)
                 best = max([own.get(w, 0) + list(words).count(w) for w in words if self.building(w)], default=0)
                 n = max(0, best - done)
+                if not isinstance(rep, bool):   # any building can finish it, not just the lead one
+                    target = done + int(rep)
+                    for w in set(words):
+                        if not self.building(w) or w not in own:
+                            continue
+                        have, add = own.get(w, 0), list(words).count(w)
+                        # reaching the target is full credit; part of the way, a share of it (so a
+                        # first copy of two needed still counts and the search keeps it)
+                        # (only a tie-breaker while it doesn't pass the copies you already lead with)
+                        share = 0.9 if have + add > done else 0.05
+                        n = max(n, int(rep) if have + add >= target else share * int(rep) * add / (target - have))
             else:
                 n = sum(solver.quest_ok(w, q) for w in words)
             cap = (99 if rep else 1) if isinstance(rep, bool) else int(rep)   # how many still count
@@ -132,11 +143,14 @@ class Planner:
             self._allowed[sig] = ws[0] if ws else ""
         return self._allowed[sig]
 
-    def covers(self, rack: str, time_limit: float) -> list[tuple[str, ...]]:
-        """Word sets that use every tile (from the multi-word solver), for the clever relic."""
+    def covers(self, rack: str, time_limit: float, must: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+        """Word sets that use every tile (from the multi-word solver), for the clever relic.
+        `must`: words every set includes (quest words)."""
         if not hasattr(self.lex, "_sig_index"):
             self.lex._sig_index = {k: i for i, k in enumerate(self.lex.sig_keys)}
-        res = self.lex.solve(rack, self.flt, [], "", slack=0, time_limit=time_limit, per_sort=40)
+        res = self.lex.solve(rack, self.flt, list(must), "", slack=0, time_limit=time_limit, per_sort=40)
+        if res.get("error"):
+            return []
         out = []
         for sol in res.get("solutions", []):
             if sol["left_n"]:
@@ -149,7 +163,7 @@ class Planner:
                     break
                 words.append(w)
             else:
-                out.append(tuple(sorted(words)))
+                out.append(tuple(sorted(list(must) + words)))
         return out
 
     def quest_sigs(self) -> np.ndarray:
@@ -337,11 +351,25 @@ class Planner:
         if clever:   # full clears the beam can miss on a big rack
             for words in self.covers(rack + staged, time_limit / 3):
                 states.setdefault(words, np.zeros_like(start))
+            if self.quests:   # and full clears around the best quest words found
+                qsets = []
+                for k in sorted(states, key=lambda k: -self.qplan(k)):
+                    qw = tuple(sorted(w for w in k if self.qword(w) > 0))
+                    if not qw or self.qplan(k) <= 0 or qw in qsets:
+                        continue
+                    qsets.append(qw)
+                    if len(qsets) == 3:
+                        break
+                for qw in qsets:
+                    if time.monotonic() - t0 > time_limit * 0.7:
+                        break
+                    for words in self.covers(rack + staged, time_limit / 8, must=qw):
+                        states.setdefault(words, np.zeros_like(start))
         plans = []
         for words, left_counts in states.items():
             left = "".join(chr(65 + i) * int(c) for i, c in enumerate(left_counts))
             now = sum(value(w) for w in words)
-            q = round(self.qplan(words, cleared=not left), 2) if self.quests else 0
+            q = round(self.qplan(words, cleared=not left), 1) if self.quests else 0   # (drops tie-breakers)
             builds = self.over_limit_words(words)
             over = max(0, builds - self.builds_left) if self.builds_left is not None else 0
             plans.append({"words": list(words), "now": now, "q": q, "left": left, "over_limit": over,
