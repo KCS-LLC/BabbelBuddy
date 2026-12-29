@@ -153,6 +153,15 @@ def quest_label(key: str) -> str:
     return {"mod": "modifier", "clear": "rack clear", "pair2": "two pairs"}.get(key, solver.QUESTS.get(key, key))
 
 
+def clever_left(board: dict, prefs: dict) -> int:
+    """Free refills left this wave from the "clever" relic: Magic Wand's count if it sends one,
+    else what the page says (default 2)."""
+    for k in ("clever_left", "clever_refills_left"):
+        if board.get(k) is not None:
+            return max(0, min(2, int(board[k])))
+    return max(0, min(2, int(prefs.get("clever_left", 2))))
+
+
 def build_room(board: dict, bonus: int = 0) -> dict:
     """The building limit (the game's rule, via Magic Wand): the level's limit (30 if it sets
     none) plus talent bonuses (EXPANSIVE etc., not in the rule text: `bonus`, set on the page),
@@ -321,6 +330,7 @@ def build(lex, make_filters, board: dict, prefs: dict, time_limit: float = 5.0) 
                        tinit, tlen, mlen)
     relics = [str(r).lower() for r in board.get("relics") or []]
     minted = "minted" in relics or bool(prefs.get("minted"))
+    clever = clever_left(board, prefs) if "clever" in relics else 0
     rv = letters_only(board.get("round_vowel", ""))[:1]
     cost = int(board.get("reroll_cost") or 0)
     ore = (board.get("resources") or {}).get("ore")
@@ -332,7 +342,8 @@ def build(lex, make_filters, board: dict, prefs: dict, time_limit: float = 5.0) 
         rank = "quest"
     room = build_room(board, prefs.get("build_bonus", 0))
     pl = planner.Planner(lex, flt, "", rv if rv in solver.VOWELS else "", lv["banned"], lv["no_dupes"], minted,
-                         quests=quests, builds_left=room["left"])
+                         quests=quests, builds_left=room["left"],
+                         clever=clever, rack_size=int(board.get("rack_capacity") or 0))
     res = pl.plan(rack, letters_only(board.get("staged", ""))[:15], lv["forced"], time_limit,
                   can_reroll=can_reroll, rank=rank)
     if not res["plans"]:

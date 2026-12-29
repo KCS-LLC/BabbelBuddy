@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max", "mp-prio", "plan-bonus", "mp-del"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max", "mp-prio", "plan-bonus", "mp-del", "plan-clever-left"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
@@ -45,7 +45,8 @@ function sendPrefs() {
                   restrict: f.restrict, need: f.need, tinit: f.tinit || "", tlen: f.tlen || "", mlen: f.mlen || "",
                   minted: $("#plan-minted").checked, mystery_def: mystery?.definition || "",
                   mystery_guess: clean($("#mystery-guess").value), mystery_auto: $("#mystery-auto").checked,
-                  plan_rank: $("#plan-rank").value, meta_need: mpNeed(), build_bonus: +$("#plan-bonus").value || 0};
+                  plan_rank: $("#plan-rank").value, meta_need: mpNeed(), build_bonus: +$("#plan-bonus").value || 0,
+                  clever_left: +$("#plan-clever-left").value};
     fetch("/api/prefs", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)}).catch(() => {});
   }, 800);
 }
@@ -1126,7 +1127,7 @@ async function boardLoad(given) {
   // rack rules and relics for "Best use"
   $("#plan-staged").value = clean(d.staged || "");
   rackRules = {round_vowel: clean(d.round_vowel || "").slice(0, 1), banned: "", no_dupes: false,
-               reroll_cost: +d.reroll_cost || 0};
+               reroll_cost: +d.reroll_cost || 0, rack_size: +d.rack_capacity || 0};
   rackOre = d.resources && d.resources.ore != null ? +d.resources.ore : null;
   $("#plan-forced").checked = false;
   for (const raw of d.restrictions || []) {
@@ -1139,6 +1140,8 @@ async function boardLoad(given) {
   if (Array.isArray(d.relics)) {
     const relics = d.relics.map(x => String(x).toLowerCase());
     $("#plan-minted").checked = relics.includes("minted");
+    $("#plan-clever").checked = relics.includes("clever");
+    if (d.clever_left != null) $("#plan-clever-left").value = String(Math.max(0, Math.min(2, +d.clever_left)));
     $("#board-classist").checked = relics.includes("classist");
   }
   // the level's rules: applied when they change (a new level), so later uploads in the same
@@ -1179,7 +1182,8 @@ async function planGo() {
                 can_reroll: rackOre == null || rackRules.reroll_cost <= rackOre,
                 rank: $("#plan-rank").value, meta_need: mpNeed(), board_quests: !$("#wand").classList.contains("hidden"),
                 mystery_guess: clean($("#mystery-guess").value), mystery_def: mystery?.definition || "",
-                mystery_auto: $("#mystery-auto").checked, build_bonus: +$("#plan-bonus").value || 0};
+                mystery_auto: $("#mystery-auto").checked, build_bonus: +$("#plan-bonus").value || 0,
+                clever: $("#plan-clever").checked, clever_left: +$("#plan-clever-left").value};
   let d;
   try {
     const r = await fetch("/api/plan", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
@@ -1216,6 +1220,9 @@ async function planGo() {
       ? `Buildings: ${room.placed} placed${held} of ${lim}: room for ${room.left} more. Plans with more tower/harvester words than that come last.`
       : `Buildings: ${room.placed} placed${held} of ${lim}: no room, so tower and harvester words are left out (they'd only sit in inventory). Delete one in prep to free a slot.`));
   }
+  if (body.clever && !body.forced) out.append(el("div", body.clever_left ? "hint ok" : "hint", body.clever_left
+    ? `Clever relic: ${body.clever_left} free refill${body.clever_left > 1 ? "s" : ""} left this wave, so plans that clear the rack come first. Their "after" is what the new rack is worth.`
+    : "Clever relic: no free refills left this wave (set it back to 2 at the next wave)."));
   if ((d.quests_unknown || []).length) out.append(el("div", "hint warn", "Not aimed at (not recognised): " + d.quests_unknown.join(" · ")));
   out.append(el("div", "hint", "Value = letter points × length (the unit's stat budget). " +
     "\"After\" is the average from one free reroll of the tiles left, played as well as a quick search can." +
@@ -1231,7 +1238,7 @@ async function planGo() {
                el("small", null, p.words.length ? `(${p.now}${q && p.q ? `, quest ${p.q}` : ""})` : ""));
     if (p.over_limit) row.append(el("span", "warn", `· ${p.over_limit} building${p.over_limit > 1 ? "s" : ""} over the limit`));
     if (p.keep) row.append(el("span", null, `· keep ${p.keep} (stage it before rerolling)`));
-    row.append(el("span", null, p.reroll ? `· reroll ${p.reroll} → ~${p.after}` : p.left ? "· keep the rest" : "· rack clear!"),
+    row.append(el("span", null, p.reroll ? `· reroll ${p.reroll} → ~${p.after}` : p.left ? "· keep the rest" : p.refill ? `· rack clear! free refill → ~${p.after}` : "· rack clear!"),
                el("b", null, `= ${p.total}`));
     if (p.reroll) row.append(el("small", "hint", `rack clear after: ${Math.round(p.clear * 100)}%`));
     if (p.words.length) {
@@ -1426,7 +1433,8 @@ $("#mp-del").addEventListener("change", () => { save(); mpGo(); });
 
 $("#plan-go").onclick = planGo;
 $("#plan-close").onclick = () => $("#plan-box").classList.add("hidden");
-$$("#plan-minted, #plan-forced").forEach(c => c.addEventListener("change", () => { sendPrefs(); planGo(); }));
+$$("#plan-minted, #plan-forced, #plan-clever").forEach(c => c.addEventListener("change", () => { sendPrefs(); planGo(); }));
+$("#plan-clever-left").addEventListener("change", () => { save(); sendPrefs(); planGo(); });
 $("#plan-rank").addEventListener("change", () => { save(); planGo(); });
 $("#plan-bonus").addEventListener("change", () => { save(); sendPrefs(); planGo(); });
 $("#board-go").onclick = boardCheck;

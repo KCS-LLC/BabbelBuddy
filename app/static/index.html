@@ -211,6 +211,8 @@
           <option value="meta">complete meta plan</option>
         </select>
         <label class="chip" title="Relic: tiles worth 2+ points aren't rerolled"><input type="checkbox" id="plan-minted"> minted relic</label>
+        <label class="chip" title="Relic: the first 2 times you clear the rack each wave, it refills for free"><input type="checkbox" id="plan-clever"> clever relic</label>
+        <label class="chip" title="Clever relic: free refills left this wave (2 at the start of each wave)">refills left <select id="plan-clever-left"><option value="2">2</option><option value="1">1</option><option value="0">0</option></select></label>
         <label class="chip" title="Level rule: every word you make rerolls the rest of your rack"><input type="checkbox" id="plan-forced"> every word rerolls the rest</label>
         <label class="chip" title="Tiles already in the active word: a reroll keeps them">staged <input id="plan-staged" class="need-in" maxlength="15" spellcheck="false"></label>
         <label class="chip" title="Building limit bonus from talents (e.g. EXPANSIVE +5/8/12/16/20): the level's rule text leaves it out">limit bonus +<input id="plan-bonus" class="need-in" type="number" min="0" max="99" value="0"></label>

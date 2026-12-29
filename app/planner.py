@@ -42,13 +42,18 @@ def same_owned(q: str) -> dict[str, int]:
 class Planner:
     def __init__(self, lex: Lexicon, flt: Filters, quest: str = "", round_vowel: str = "",
                  banned: str = "", no_dupes: bool = False, minted: bool = False,
-                 quests: list[tuple[str, float, bool]] | None = None, builds_left: int | None = None):
+                 quests: list[tuple[str, float, bool]] | None = None, builds_left: int | None = None,
+                 clever: int = 0, rack_size: int = 0):
         """`quests`: (quest key, weight, still needed) for every quest to aim at: how many words
         (tiles, for a tile quest) still count; True = no limit, False = 1. Default: just `quest`.
         `builds_left`: towers/harvesters that can still be placed (building limit); None = no limit.
         At 0, tower and harvester words are left out (they'd only sit in inventory); plans with
-        more of them than that rank after the rest."""
+        more of them than that rank after the rest.
+        `clever`: free refills left this wave from the "clever" relic (the first 2 rack clears each
+        wave refill the rack); while any are left, plans that clear the rack rank first.
+        `rack_size`: tiles a refill brings (the rack capacity)."""
         self.builds_left = builds_left
+        self.clever, self.rack_size = clever, rack_size
         self.lex, self.flt, self.quest = lex, flt, quest
         self.quests = [q for q in (quests if quests is not None else [(quest, 1.0, True)] if quest else []) if q[0]]
         self._qsigs = None   # sigs with a word for some quest (found on first use)
@@ -116,6 +121,26 @@ class Planner:
                 ws.sort(key=lambda w: -self.qword(w))
             self._allowed[sig] = ws[0] if ws else ""
         return self._allowed[sig]
+
+    def covers(self, rack: str, time_limit: float) -> list[tuple[str, ...]]:
+        """Word sets that use every tile (from the multi-word solver), for the clever relic."""
+        if not hasattr(self.lex, "_sig_index"):
+            self.lex._sig_index = {k: i for i, k in enumerate(self.lex.sig_keys)}
+        res = self.lex.solve(rack, self.flt, [], "", slack=0, time_limit=time_limit, per_sort=40)
+        out = []
+        for sol in res.get("solutions", []):
+            if sol["left_n"]:
+                continue
+            words = []
+            for g in sol["groups"]:
+                sig = self.lex._sig_index.get("".join(sorted(g[0]["w"]))) if g else None
+                w = self.word_for(sig) if sig is not None else ""
+                if not w:
+                    break
+                words.append(w)
+            else:
+                out.append(tuple(sorted(words)))
+        return out
 
     def quest_sigs(self) -> np.ndarray:
         """Bool per sig: some word in it meets a quest (before filters)."""
@@ -296,6 +321,10 @@ class Planner:
                         frontier.append(k)
             if time.monotonic() - t0 > time_limit / 3:
                 break
+        clever = self.clever if not forced else 0
+        if clever:   # full clears the beam can miss on a big rack
+            for words in self.covers(rack, time_limit / 3):
+                states.setdefault(words, np.zeros_like(start))
         plans = []
         for words, left_counts in states.items():
             left = "".join(chr(65 + i) * int(c) for i, c in enumerate(left_counts))
@@ -306,7 +335,12 @@ class Planner:
             plans.append({"words": list(words), "now": now, "q": q, "left": left, "over_limit": over,
                           "quest_words": [w for w in words if self.quests and self.qword(w) > 0]})
         by_q = rank != "points"
-        plans.sort(key=lambda p: (p["over_limit"] > 0, -p["q"] if by_q else 0, -p["now"]))
+        refill = 0.0
+        if clever:   # what a free full rack is worth (and a second one if it clears too)
+            r, c = self.future("", max(self.rack_size, len(rack)))
+            refill = r * (1 + (c if clever >= 2 else 0))
+        unclear = lambda p: bool(clever) and bool(p["left"])   # clever: clears first
+        plans.sort(key=lambda p: (p["over_limit"] > 0, unclear(p), -p["q"] if by_q else 0, -p["now"]))
         plans = plans[:60]
         # what one free reroll is worth after each; and keeping (staging) high-point tiles
         out = []
@@ -315,8 +349,9 @@ class Planner:
                 break
             left = p["left"]
             if not can_reroll and not forced:   # can't afford it: play now, keep the rest
-                out.append({**p, "keep": "", "reroll": 0, "after": 0.0,
-                            "clear": 0.0 if left else 1.0, "total": float(p["now"])})
+                bonus = 0.0 if left else refill
+                out.append({**p, "keep": "", "reroll": 0, "after": round(bonus, 1), "refill": bool(clever and not left),
+                            "clear": 0.0 if left else 1.0, "total": round(p["now"] + bonus, 1)})
                 continue
             keeps = {staged + self.kept_by_relic(left)}
             hi = sorted((c for c in left if SCORES[c] >= 4), key=lambda c: -SCORES[c])
@@ -328,10 +363,12 @@ class Planner:
                 for c in own:
                     rest = rest.replace(c, "", 1)
                 exp, clear = self.future(kept, len(rest))
+                exp += refill if not left else clear * refill   # clever: a clear brings a free rack
                 out.append({**p, "keep": own, "reroll": len(rest), "after": round(exp, 1),
+                            "refill": bool(clever and not left),
                             "clear": round(clear, 2), "total": round(p["now"] + exp, 1)})
         # also: no reroll at all (play the most now, keep the rest)
-        out.sort(key=lambda p: (p["over_limit"] > 0, -p["q"] if by_q else 0, -p["total"]))
+        out.sort(key=lambda p: (p["over_limit"] > 0, unclear(p), -p["q"] if by_q else 0, -p["total"]))
         res, seen = [], set()
         for p in out:
             key = (tuple(p["words"]), p["keep"])

@@ -229,6 +229,9 @@ class PlanReq(SolveReq):
     mystery_def: str = Field("", max_length=600)
     mystery_auto: bool = False
     build_bonus: int = Field(0, ge=0, le=99)   # talent bonuses to the building limit (EXPANSIVE...)
+    clever: bool = False     # relic: the first 2 rack clears each wave refill the rack
+    clever_left: int = Field(2, ge=0, le=2)   # of those refills, how many are left this wave
+    rack_size: int = Field(0, ge=0, le=40)    # rack capacity (tiles a refill brings)
 
 
 @app.post("/api/plan")
@@ -255,9 +258,13 @@ def plan(req: PlanReq):
         quests = advice.with_meta(quests if quests is not None else [(quest, 1.0, True)] if quest else [],
                                   letters_only(req.meta_need))
         rank = "quest"
+    clever_n = req.clever_left
+    if req.board_quests and MAGIC_WAND:   # Magic Wand's count wins if it sends one
+        clever_n = advice.clever_left(board, {"clever_left": req.clever_left})
     rv = letters_only(req.round_vowel)[:1]
     pl = planner.Planner(lex, flt, quest, rv if rv in solver.VOWELS else "", letters_only(req.banned),
-                         req.no_dupes, req.minted, quests=quests, builds_left=room["left"] if room else None)
+                         req.no_dupes, req.minted, quests=quests, builds_left=room["left"] if room else None,
+                         clever=clever_n if req.clever else 0, rack_size=req.rack_size)
     res = pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
                   can_reroll=req.can_reroll, rank=rank)
     for p in res.get("plans", []):   # which quests each word counts for (no more than each still needs)
@@ -460,6 +467,7 @@ class Prefs(BaseModel):
     plan_rank: str = Field("quest", pattern="^(quest|points|meta)$")
     meta_need: str = Field("", max_length=15)
     build_bonus: int = Field(0, ge=0, le=99)
+    clever_left: int = Field(2, ge=0, le=2)
 
 
 @app.post("/api/prefs")
