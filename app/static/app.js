@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max", "mp-prio", "plan-bonus"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max", "mp-prio", "plan-bonus", "mp-del"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
@@ -1250,7 +1250,7 @@ async function mpGo() {
   if ($("#wand").classList.contains("hidden")) return;
   const seq = ++mpSeq;
   let d;
-  try { d = await (await fetch("/api/metaplan?max_new=" + $("#mp-max").value + ($("#mp-prio").value === "held" ? "&held_first=true" : ""), {cache: "no-store"})).json(); } catch { d = null; }
+  try { d = await (await fetch("/api/metaplan?max_new=" + $("#mp-max").value + ($("#mp-prio").value === "held" ? "&held_first=true" : "") + ($("#mp-del").value ? "&deletions=true" : ""), {cache: "no-store"})).json(); } catch { d = null; }
   if (seq !== mpSeq) return;
   const box = $("#mp-box");
   box.classList.toggle("hidden", !d?.grid);
@@ -1280,6 +1280,23 @@ function mpRender() {
   if (d.active.length) out.append(el("div", "hint ok", "Meta words now: " +
     d.active.map(a => `${a.word} (${a.dir}, ~${a.gain})`).join(" · ")));
   if (!d.plans.length) out.append(el("div", "hint", "No line on the map can make a meta word with that many new buildings."));
+  if (d.deletions) {   // buildings worth deleting (prep only; modifiers come back)
+    const box = el("div", "mp-next mp-del", "Delete (in prep): ");
+    if (!d.deletions.length) box.append("nothing stands out as weak" + (d.nodes_sent ? "" : " (harvester reach not checked)") + ".");
+    d.deletions.forEach((r, k) => {
+      const back = [r.mods.length ? `${r.mods.join(", ")} back to inventory` : "",
+                    r.letters_back ? `${r.letters_back} random letters of ${r.word} (frugal)` : ""].filter(Boolean).join("; ");
+      const line = el("div", "mp-del-row", `${r.word} at ${r.x},${r.y}${r.starting ? " (starting)" : ""}: ${r.why}` +
+        (back ? ` · gives back ${back}` : "") + (r.breaks.length ? ` · breaks meta word ${r.breaks.join(", ")}` : "") +
+        ((r.quest || []).length ? ` · sets back a quest: ${r.quest.join("; ")}` : ""));
+      if (r.breaks.length || (r.quest || []).length) line.classList.add("warn");
+      box.append(line);
+    });
+    const gaps = [d.nodes_sent ? "" : "harvesters' resource reach (Magic Wand doesn't send resource nodes yet)",
+                  d.dmg_sent ? "" : "damage dealt (so weakness is judged by stat budget with modifiers)"].filter(Boolean);
+    if (gaps.length) box.append(el("div", "hint", "Not checked: " + gaps.join("; ") + "."));
+    out.append(box);
+  }
   const room = d.build_room;
   if (room && room.placed >= room.limit)
     out.append(el("div", "hint warn", `At the building limit (${room.placed} of ${room.limit}): nothing new can be placed until you delete a building in prep (its modifiers come back).`));
@@ -1375,6 +1392,10 @@ function mpDraw() {
     ctx.fillStyle = b.locked ? "#4a5068" : "#5d6684"; ctx.fillRect(...box(b.x, b.y));
     letter(b.c, b.x, b.y, "#e6e8ee");
   });
+  (d.deletions || []).forEach(r => {   // suggested deletions: red outline
+    const [bx, by, bw, bh] = box(r.x, r.y);
+    ctx.lineWidth = Math.max(2, px / 4); ctx.strokeStyle = "#f85149"; ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+  });
   if (!p) return;
   ctx.lineWidth = Math.max(1, px / 5);
   p.cells.forEach(c => {
@@ -1395,6 +1416,7 @@ function mpDraw() {
 $("#mp-go").onclick = mpGo;
 $("#mp-max").addEventListener("change", () => { save(); mpGo(); });
 $("#mp-prio").addEventListener("change", () => { save(); mpGo(); });
+$("#mp-del").addEventListener("change", () => { save(); mpGo(); });
 
 $("#plan-go").onclick = planGo;
 $("#plan-close").onclick = () => $("#plan-box").classList.add("hidden");

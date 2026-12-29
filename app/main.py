@@ -486,7 +486,8 @@ _meta_planners: dict = {}
 
 
 @app.get("/api/metaplan")
-def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, le=15), held_first: bool = False):
+def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, le=15), held_first: bool = False,
+             deletions: bool = False):
     """Meta word plans for the last board Magic Wand sent (needs its map and building positions)."""
     if not MAGIC_WAND:
         raise HTTPException(404, "Not Found")
@@ -517,7 +518,10 @@ def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, 
             "buildings": [{"x": b.get("x"), "y": b.get("y"), "c": b["word"][0].upper(), "word": b["word"].upper(),
                            "locked": bool(b.get("locked"))} for b in m.at.values()],
             "held": held, "build_room": advice.build_room(board, (read_json(PREFS_FILE) or {}).get("build_bonus", 0)),
-            **res}
+            "deletions": metaplan_mod.deletions(lex, board, res["active"]) if deletions else None,
+            "nodes_sent": isinstance(board.get("nodes"), list),
+            "dmg_sent": any("dmg_dealt" in b for b in board.get("towers") or []),
+            "frugal": "frugal" in [str(r).lower() for r in board.get("relics") or []], **res}
 
 
 class EvalReq(BaseModel):

@@ -19,6 +19,7 @@ to bottom: "." open ground, anything else can't be built on.
 from __future__ import annotations
 
 import json
+import re
 import time
 
 import numpy as np
@@ -400,3 +401,109 @@ class MetaPlanner:
             if any(s in ends and s not in m.at for s in spots):
                 out.append(a)
         return out
+
+
+# ---------- buildings worth deleting (the game's rules, via the Magic Wand session) ----------
+# Deleting: prep phase only, no cost and no refund, the word is gone, its modifiers go back to
+# inventory, a building-limit slot frees up. Starting and locked buildings can be deleted.
+# A harvester uses a resource node (2x2) when the node has some left, its type is one the word
+# harvests, no other harvester mines it, and centre-to-centre distance <= max(1, R) world units
+# (1 grid cell = 1/3 unit), R = stat if stat <= 5.32 else 5.32 * (stat / 5.32) ** 0.49.
+CELL = 1 / 3
+
+
+def harvest_reach(stat: float) -> float:
+    r = stat if stat <= 5.32 else 5.32 * (stat / 5.32) ** 0.49
+    return max(1.0, r)
+
+
+def _unit(lex, w: str) -> dict:
+    try:
+        return json.loads(lex.units[w.upper()])
+    except (KeyError, ValueError, TypeError):
+        return {}
+
+
+def deletions(lex, board: dict, active: list[dict], limit: int = 6) -> list[dict]:
+    """Buildings to delete, best first: harvesters with nothing to harvest in reach, then the
+    weakest buildings (damage dealt this level if Magic Wand sends it, else stat budget with
+    modifiers). Each says what comes back (modifiers; letters with the "frugal" relic) and which
+    meta word it would break."""
+    relics = [str(r).lower() for r in board.get("relics") or []]
+    frugal = "frugal" in relics
+    nodes = board.get("nodes")
+    in_meta: dict[tuple, list[str]] = {}
+    for a in active:
+        for c in a["cells"]:
+            in_meta.setdefault((c["x"], c["y"]), []).append(a["word"])
+    rows = []
+    for kind, bs in (("T", board.get("towers") or []), ("H", board.get("harvesters") or [])):
+        for b in bs:
+            w = str(b.get("word", "")).upper()
+            if not w or b.get("x") is None:
+                continue
+            u = _unit(lex, w)
+            mods = [str(m).upper() for m in b.get("modifiers") or []]
+            mu = [_unit(lex, m) for m in mods]
+            power = float(u.get("budget") or 0) + sum(float(m.get("budget") or 0) for m in mu)
+            row = {"word": w, "kind": kind, "x": b["x"], "y": b["y"], "starting": bool(b.get("starting")),
+                   "mods": mods, "power": round(power, 1), "dmg": b.get("dmg_dealt"),
+                   "breaks": in_meta.get((b["x"], b["y"]), []), "reach": None}
+            if frugal:
+                n = len(w)
+                row["letters_back"] = max(0, min(-(-n // 2) + 1, n - 1))
+            if kind == "H" and isinstance(nodes, list):
+                add = sum(float(d.get("value") or 0) for m in mu for d in m.get("deltas") or []
+                          if d.get("stat") in ("range", "harvest_range") and d.get("op") == "add")
+                mult = 1.0
+                for m in mu:
+                    for d in m.get("deltas") or []:
+                        if d.get("stat") in ("range", "harvest_range") and d.get("op") == "mult":
+                            mult *= float(d.get("value") or 1)
+                reach = harvest_reach((float(u.get("harvestRange") or 0) + add) * mult)
+                kinds = {str(k).lower() for k in u.get("harvestResources") or []}
+                cx, cy = b["x"] + 1, b["y"] + 1
+                usable = [n for n in nodes if float(n.get("amount") or 0) > 0 and str(n.get("type", "")).lower() in kinds
+                          and ((n["x"] + 1 - cx) ** 2 + (n["y"] + 1 - cy) ** 2) ** 0.5 * CELL <= reach]
+                row["reach"] = len(usable)
+                row["kinds"] = sorted(kinds)
+            rows.append(row)
+    if not rows:
+        return []
+    # weakness: damage dealt (towers, when sent) or power, against the median of the same kind
+    for kind in ("T", "H"):
+        same = [r for r in rows if r["kind"] == kind]
+        key = "dmg" if kind == "T" and all(isinstance(r["dmg"], (int, float)) for r in same) else "power"
+        base = [r for r in same if not r["starting"]] or same   # starting ones are long words: leave them out
+        vals = sorted(float(r[key] or 0) for r in base)
+        med = vals[len(vals) // 2] if vals else 0
+        for r in same:
+            r["ratio"] = round(float(r[key] or 0) / med, 2) if med else 1.0
+            r["by"] = "damage dealt" if key == "dmg" else "stat budget"
+    # quests a deletion would set back: copies of one building, buildings holding N modifiers
+    texts = [str(p.get("text", "")) for p in board.get("quest_progress") or [] if not p.get("complete")] \
+        or [str(t) for t in board.get("quests") or []]
+    copies = any(re.search(r"copies of the exact same", t, re.I) for t in texts)
+    held_n = next((int(m[1]) for t in texts if (m := re.search(r"each hold (\d+) modifiers", t, re.I))), 0)
+    count = {}
+    for r in rows:
+        count[r["word"]] = count.get(r["word"], 0) + 1
+    for r in rows:
+        r["quest"] = []
+        if copies and count[r["word"]] >= 2:
+            r["quest"].append(f"one of your {count[r['word']]} {r['word']} (3 of a kind)")
+        if held_n and len(r["mods"]) >= held_n:
+            r["quest"].append(f"holds {held_n} modifiers (fully modified)")
+    out = []
+    for r in rows:
+        if r["kind"] == "H" and r["reach"] == 0:
+            r["why"] = f"nothing to harvest in reach (no {'/'.join(r['kinds']) or 'resource'} node with any left)"
+            r["rank"] = 0
+        elif r["ratio"] < 0.6:
+            r["why"] = f"weak: {r['by']} {round(r['ratio'] * 100)}% of your typical {'tower' if r['kind'] == 'T' else 'harvester'}"
+            r["rank"] = 1
+        else:
+            continue
+        out.append(r)
+    out.sort(key=lambda r: (r["rank"], bool(r["breaks"]) or bool(r["quest"]), r["ratio"]))
+    return out[:limit]
