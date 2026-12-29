@@ -514,11 +514,14 @@ def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, 
                   next((int(hit[1]) for t in board.get("quests") or [board.get("quest") or ""]
                         if (hit := re.search(r"meta word of (\d+) or more letters", str(t), re.I))), 0),
                   held_first=held_first)
+    room = advice.build_room(board, (read_json(PREFS_FILE) or {}).get("build_bonus", 0))
     return {"grid": {"w": m.w, "h": m.h, "cells": grid.get("cells")},
             "buildings": [{"x": b.get("x"), "y": b.get("y"), "c": b["word"][0].upper(), "word": b["word"].upper(),
                            "locked": bool(b.get("locked"))} for b in m.at.values()],
-            "held": held, "build_room": advice.build_room(board, (read_json(PREFS_FILE) or {}).get("build_bonus", 0)),
-            "deletions": metaplan_mod.deletions(lex, board, res["active"]) if deletions else None,
+            "held": held, "build_room": room,
+            # shown when asked, and always when held buildings can't be placed (no free slot)
+            "deletions": metaplan_mod.deletions(lex, board, res["active"])
+            if deletions or (held and room["placed"] + len(held) > room["limit"]) else None,
             "nodes_sent": isinstance(board.get("nodes"), list),
             "dmg_sent": any("dmg_dealt" in b for b in board.get("towers") or []),
             "frugal": "frugal" in [str(r).lower() for r in board.get("relics") or []], **res}

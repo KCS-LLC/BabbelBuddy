@@ -1281,7 +1281,8 @@ function mpRender() {
     d.active.map(a => `${a.word} (${a.dir}, ~${a.gain})`).join(" · ")));
   if (!d.plans.length) out.append(el("div", "hint", "No line on the map can make a meta word with that many new buildings."));
   if (d.deletions) {   // buildings worth deleting (prep only; modifiers come back)
-    const box = el("div", "mp-next mp-del", "Delete (in prep): ");
+    const box = el("div", "mp-next mp-del", $("#mp-del").value ? "Delete (in prep): "
+      : "Delete (in prep) to make room for what you hold: ");
     if (!d.deletions.length) box.append("nothing stands out as weak" + (d.nodes_sent ? "" : " (harvester reach not checked)") + ".");
     d.deletions.forEach((r, k) => {
       const back = [r.mods.length ? `${r.mods.join(", ")} back to inventory` : "",
@@ -1301,7 +1302,11 @@ function mpRender() {
   if (room && room.placed >= room.limit)
     out.append(el("div", "hint warn", `At the building limit (${room.placed} of ${room.limit}): nothing new can be placed until you delete a building in prep (its modifiers come back).`));
   if (d.held.length) {   // where each held tower or harvester can go (always shown)
+    const room = d.build_room, free = room ? room.limit - room.placed : Infinity;
     const box = el("div", "mp-next mp-inv", "Place from inventory: ");
+    if (free < d.held.length) box.append(el("div", "warn", free <= 0
+      ? `No free building slot (${room.placed} of ${room.limit}): delete a building in prep first (suggestions below), then place.`
+      : `Only ${free} free building slot${free > 1 ? "s" : ""} for ${d.held.length} held: place the best, or delete a building first (suggestions below).`));
     const letters = [...new Set(d.held.map(h => h[0].toUpperCase()))];
     letters.forEach((c, n) => {
       if (n) box.append(" · ");
