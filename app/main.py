@@ -252,7 +252,7 @@ def plan(req: PlanReq):
             room = advice.build_room(board, req.build_bonus)
         quests, used, unknown = advice.board_quests(
             board, {"mystery_guess": req.mystery_guess, "mystery_def": req.mystery_def,
-                    "mystery_auto": req.mystery_auto}, quest, rack=rack, tips=tips)
+                    "mystery_auto": req.mystery_auto}, quest, rack=rack + letters_only(req.staged), tips=tips)
     rank = req.rank
     if rank == "meta":
         quests = advice.with_meta(quests if quests is not None else [(quest, 1.0, True)] if quest else [],

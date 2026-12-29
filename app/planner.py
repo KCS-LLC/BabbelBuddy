@@ -70,6 +70,16 @@ class Planner:
     def building(self, w: str) -> bool:
         return self.lex.pos_of.get(w, "") in ("T", "H")
 
+    def made_quest(self, w: str) -> bool:
+        """The word counts for a quest just by being spelled (into inventory at the building limit),
+        unlike copies to control or meta word buildings, which need placing."""
+        return any(not q.startswith(("same:", "init:")) and q != "mod" and self.meets(w, q)
+                   for q, _, _ in self.quests)
+
+    def over_limit_words(self, words) -> int:
+        """Buildings in a plan that need a slot (a building made only for a quest can wait in inventory)."""
+        return sum(self.building(w) and not self.made_quest(w) for w in words)
+
     def meets(self, w: str, q: str) -> bool:
         if q.startswith("init:"):   # a building whose first letter a meta word plan needs
             return w[0] in q[5:] and self.building(w)
@@ -116,7 +126,7 @@ class Planner:
         if sig not in self._allowed:
             ws = self.lex.allowed_words(sig, self.flt)
             if self.builds_left == 0:
-                ws = [w for w in ws if not self.building(w)]
+                ws = [w for w in ws if not self.building(w) or self.made_quest(w)]
             if self.quests and ws:
                 ws.sort(key=lambda w: -self.qword(w))
             self._allowed[sig] = ws[0] if ws else ""
@@ -297,9 +307,11 @@ class Planner:
         """Plans ranked by quest words now, then value now + expected value after one reroll
         (rank="points": by value alone).
         `forced`: the level rerolls the rest of the rack after every word (so one word, then reroll).
-        `can_reroll`: False when the player can't afford a reroll."""
+        `can_reroll`: False when the player can't afford a reroll.
+        `staged`: tiles in the active word. They can be played like the rack's (the staged word
+        itself, or untyped into other words); the ones no word uses are kept through the reroll."""
         t0 = time.monotonic()
-        start = solver.counts_of(rack)
+        start = solver.counts_of(rack + staged)
         # beam over sets of words to play now
         states = {(): start}
         frontier = [()]
@@ -323,14 +335,14 @@ class Planner:
                 break
         clever = self.clever if not forced else 0
         if clever:   # full clears the beam can miss on a big rack
-            for words in self.covers(rack, time_limit / 3):
+            for words in self.covers(rack + staged, time_limit / 3):
                 states.setdefault(words, np.zeros_like(start))
         plans = []
         for words, left_counts in states.items():
             left = "".join(chr(65 + i) * int(c) for i, c in enumerate(left_counts))
             now = sum(value(w) for w in words)
             q = round(self.qplan(words, cleared=not left), 2) if self.quests else 0
-            builds = sum(self.building(w) for w in words)
+            builds = self.over_limit_words(words)
             over = max(0, builds - self.builds_left) if self.builds_left is not None else 0
             plans.append({"words": list(words), "now": now, "q": q, "left": left, "over_limit": over,
                           "quest_words": [w for w in words if self.quests and self.qword(w) > 0]})
@@ -353,13 +365,18 @@ class Planner:
                 out.append({**p, "keep": "", "reroll": 0, "after": round(bonus, 1), "refill": bool(clever and not left),
                             "clear": 0.0 if left else 1.0, "total": round(p["now"] + bonus, 1)})
                 continue
-            keeps = {staged + self.kept_by_relic(left)}
-            hi = sorted((c for c in left if SCORES[c] >= 4), key=lambda c: -SCORES[c])
+            st, loose = "", left   # staged tiles no word uses (still typed), and the rest
+            for c in staged:
+                if c in loose:
+                    st += c
+                    loose = loose.replace(c, "", 1)
+            keeps = {st + self.kept_by_relic(loose)}
+            hi = sorted((c for c in loose if SCORES[c] >= 4), key=lambda c: -SCORES[c])
             for k in range(1, min(3, len(hi)) + 1):
-                keeps.add(staged + self.kept_by_relic(left) + "".join(hi[:k]))
+                keeps.add(st + self.kept_by_relic(loose) + "".join(hi[:k]))
             for kept in keeps:
-                own = kept[len(staged):]   # tiles of this rack kept
-                rest = left
+                own = kept[len(st):]   # rack tiles to stage as well
+                rest = loose
                 for c in own:
                     rest = rest.replace(c, "", 1)
                 exp, clear = self.future(kept, len(rest))
