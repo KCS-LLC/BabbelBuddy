@@ -240,3 +240,4 @@ main.layout { max-width: none; padding: .75rem 1rem; align-items: start;
 .mp-inv .warn { color: var(--bad); }
 .quest-aim .quest-line { margin: 2px 0 2px 12px; }
 .quest-aim .quest-tip { color: var(--muted, #9aa); font-size: 0.95em; margin: 1px 0 4px 10px; }
+.plan-row .warn { color: var(--bad); }

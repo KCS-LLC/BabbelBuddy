@@ -228,6 +228,7 @@ class PlanReq(SolveReq):
     mystery_guess: str = Field("", max_length=15)
     mystery_def: str = Field("", max_length=600)
     mystery_auto: bool = False
+    build_bonus: int = Field(0, ge=0, le=99)   # talent bonuses to the building limit (EXPANSIVE...)
 
 
 @app.post("/api/plan")
@@ -241,8 +242,11 @@ def plan(req: PlanReq):
                        req.prefer, req.effects, req.need, req.harv, req.tinit, req.tlen, req.mlen)
     quest = flt.quest if flt.quest != "kind3" else ""
     quests, used, unknown, tips = None, [], [], []
+    room = None
     if req.board_quests and MAGIC_WAND:
         board = read_json(BOARD_FILE) or {}
+        if board.get("towers") or board.get("harvesters"):
+            room = advice.build_room(board, req.build_bonus)
         quests, used, unknown = advice.board_quests(
             board, {"mystery_guess": req.mystery_guess, "mystery_def": req.mystery_def,
                     "mystery_auto": req.mystery_auto}, quest, rack=rack, tips=tips)
@@ -253,7 +257,7 @@ def plan(req: PlanReq):
         rank = "quest"
     rv = letters_only(req.round_vowel)[:1]
     pl = planner.Planner(lex, flt, quest, rv if rv in solver.VOWELS else "", letters_only(req.banned),
-                         req.no_dupes, req.minted, quests=quests)
+                         req.no_dupes, req.minted, quests=quests, builds_left=room["left"] if room else None)
     res = pl.plan(rack, letters_only(req.staged)[:15], req.forced, min(req.time_limit * 2, 12.0),
                   can_reroll=req.can_reroll, rank=rank)
     for p in res.get("plans", []):   # which quests each word counts for (no more than each still needs)
@@ -268,7 +272,7 @@ def plan(req: PlanReq):
                     cap -= 1
         p["quest_hits"] = hits
     return {**res, "quests": [{"key": k, "weight": w, "left": r} for k, w, r in pl.quests],
-            "quests_used": used, "quests_unknown": unknown, "quest_tips": tips}
+            "quests_used": used, "quests_unknown": unknown, "quest_tips": tips, "build_room": room}
 
 
 @app.get("/api/meta")
@@ -455,6 +459,7 @@ class Prefs(BaseModel):
     mystery_auto: bool = False
     plan_rank: str = Field("quest", pattern="^(quest|points|meta)$")
     meta_need: str = Field("", max_length=15)
+    build_bonus: int = Field(0, ge=0, le=99)
 
 
 @app.post("/api/prefs")
@@ -511,7 +516,8 @@ def metaplan(limit: int = Query(10, ge=1, le=30), max_new: int = Query(6, ge=1, 
     return {"grid": {"w": m.w, "h": m.h, "cells": grid.get("cells")},
             "buildings": [{"x": b.get("x"), "y": b.get("y"), "c": b["word"][0].upper(), "word": b["word"].upper(),
                            "locked": bool(b.get("locked"))} for b in m.at.values()],
-            "held": held, **res}
+            "held": held, "build_room": advice.build_room(board, (read_json(PREFS_FILE) or {}).get("build_bonus", 0)),
+            **res}
 
 
 class EvalReq(BaseModel):

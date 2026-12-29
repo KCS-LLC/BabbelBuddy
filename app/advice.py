@@ -153,6 +153,21 @@ def quest_label(key: str) -> str:
     return {"mod": "modifier", "clear": "rack clear", "pair2": "two pairs"}.get(key, solver.QUESTS.get(key, key))
 
 
+def build_room(board: dict, bonus: int = 0) -> dict:
+    """The building limit (the game's rule, via Magic Wand): the level's limit (30 if it sets
+    none) plus talent bonuses (EXPANSIVE etc., not in the rule text: `bonus`, set on the page),
+    against placed towers and harvesters (starting ones included, inventory not). Held buildings
+    need a slot too, so `left` = slots after placing them. Numbers sent by Magic Wand win."""
+    m = next((re.search(r"building limit is (\d+)", str(r), re.I) for r in board.get("restrictions") or []
+              if re.search(r"building limit is \d+", str(r), re.I)), None)
+    limit = int(board["build_limit"]) if board.get("build_limit") else (int(m[1]) if m else 30) + max(0, int(bonus or 0))
+    placed = int(board["build_count"]) if board.get("build_count") is not None else \
+        len(board.get("towers") or []) + len(board.get("harvesters") or [])
+    held = sum(1 for h in board.get("inventory") or [] if h.get("kind") in ("TOWER", "HARVESTER"))
+    return {"limit": limit, "placed": placed, "held": held, "left": max(0, limit - placed - held),
+            "sent": bool(board.get("build_limit"))}
+
+
 def board_quests(board: dict, prefs: dict, extra: str = "", rack: str = "",
                  tips: list | None = None) -> tuple[list[tuple[str, float, bool]], list[str], list[str]]:
     """The upload's quests as (key, weight, how many still count): the major quest counts double,
@@ -315,8 +330,9 @@ def build(lex, make_filters, board: dict, prefs: dict, time_limit: float = 5.0) 
     if rank == "meta":
         quests = with_meta(quests, letters_only(prefs.get("meta_need", "")))
         rank = "quest"
+    room = build_room(board, prefs.get("build_bonus", 0))
     pl = planner.Planner(lex, flt, "", rv if rv in solver.VOWELS else "", lv["banned"], lv["no_dupes"], minted,
-                         quests=quests)
+                         quests=quests, builds_left=room["left"])
     res = pl.plan(rack, letters_only(board.get("staged", ""))[:15], lv["forced"], time_limit,
                   can_reroll=can_reroll, rank=rank)
     if not res["plans"]:

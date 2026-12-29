@@ -42,9 +42,13 @@ def same_owned(q: str) -> dict[str, int]:
 class Planner:
     def __init__(self, lex: Lexicon, flt: Filters, quest: str = "", round_vowel: str = "",
                  banned: str = "", no_dupes: bool = False, minted: bool = False,
-                 quests: list[tuple[str, float, bool]] | None = None):
+                 quests: list[tuple[str, float, bool]] | None = None, builds_left: int | None = None):
         """`quests`: (quest key, weight, still needed) for every quest to aim at: how many words
-        (tiles, for a tile quest) still count; True = no limit, False = 1. Default: just `quest`."""
+        (tiles, for a tile quest) still count; True = no limit, False = 1. Default: just `quest`.
+        `builds_left`: towers/harvesters that can still be placed (building limit); None = no limit.
+        At 0, tower and harvester words are left out (they'd only sit in inventory); plans with
+        more of them than that rank after the rest."""
+        self.builds_left = builds_left
         self.lex, self.flt, self.quest = lex, flt, quest
         self.quests = [q for q in (quests if quests is not None else [(quest, 1.0, True)] if quest else []) if q[0]]
         self._qsigs = None   # sigs with a word for some quest (found on first use)
@@ -106,6 +110,8 @@ class Planner:
     def word_for(self, sig: int) -> str:
         if sig not in self._allowed:
             ws = self.lex.allowed_words(sig, self.flt)
+            if self.builds_left == 0:
+                ws = [w for w in ws if not self.building(w)]
             if self.quests and ws:
                 ws.sort(key=lambda w: -self.qword(w))
             self._allowed[sig] = ws[0] if ws else ""
@@ -295,10 +301,12 @@ class Planner:
             left = "".join(chr(65 + i) * int(c) for i, c in enumerate(left_counts))
             now = sum(value(w) for w in words)
             q = round(self.qplan(words, cleared=not left), 2) if self.quests else 0
-            plans.append({"words": list(words), "now": now, "q": q, "left": left,
+            builds = sum(self.building(w) for w in words)
+            over = max(0, builds - self.builds_left) if self.builds_left is not None else 0
+            plans.append({"words": list(words), "now": now, "q": q, "left": left, "over_limit": over,
                           "quest_words": [w for w in words if self.quests and self.qword(w) > 0]})
         by_q = rank != "points"
-        plans.sort(key=lambda p: (-p["q"] if by_q else 0, -p["now"]))
+        plans.sort(key=lambda p: (p["over_limit"] > 0, -p["q"] if by_q else 0, -p["now"]))
         plans = plans[:60]
         # what one free reroll is worth after each; and keeping (staging) high-point tiles
         out = []
@@ -323,7 +331,7 @@ class Planner:
                 out.append({**p, "keep": own, "reroll": len(rest), "after": round(exp, 1),
                             "clear": round(clear, 2), "total": round(p["now"] + exp, 1)})
         # also: no reroll at all (play the most now, keep the rest)
-        out.sort(key=lambda p: (-p["q"] if by_q else 0, -p["total"]))
+        out.sort(key=lambda p: (p["over_limit"] > 0, -p["q"] if by_q else 0, -p["total"]))
         res, seen = [], set()
         for p in out:
             key = (tuple(p["words"]), p["keep"])

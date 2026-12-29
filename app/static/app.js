@@ -21,7 +21,7 @@ function el(tag, cls, text) {
 }
 
 // ---------- persisted settings ----------
-const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max", "mp-prio"];
+const FIELDS = ["dict", "quest", "letters", "min_len", "max_len", "must_letters", "must_words", "slack", "time_limit", "starts", "contains", "ends", "need", "board-in", "board-held", "board-slots", "tinit", "tlen", "mlen", "mystery-guess", "plan-staged", "plan-rank", "mp-max", "mp-prio", "plan-bonus"];
 function save() {
   const s = {tab, solveSort, findSort, startLetter, kinds, effects: [...effects],
              harv: $$("[data-harv]:checked").map(c => c.dataset.harv),
@@ -45,7 +45,7 @@ function sendPrefs() {
                   restrict: f.restrict, need: f.need, tinit: f.tinit || "", tlen: f.tlen || "", mlen: f.mlen || "",
                   minted: $("#plan-minted").checked, mystery_def: mystery?.definition || "",
                   mystery_guess: clean($("#mystery-guess").value), mystery_auto: $("#mystery-auto").checked,
-                  plan_rank: $("#plan-rank").value, meta_need: mpNeed()};
+                  plan_rank: $("#plan-rank").value, meta_need: mpNeed(), build_bonus: +$("#plan-bonus").value || 0};
     fetch("/api/prefs", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)}).catch(() => {});
   }, 800);
 }
@@ -1179,7 +1179,7 @@ async function planGo() {
                 can_reroll: rackOre == null || rackRules.reroll_cost <= rackOre,
                 rank: $("#plan-rank").value, meta_need: mpNeed(), board_quests: !$("#wand").classList.contains("hidden"),
                 mystery_guess: clean($("#mystery-guess").value), mystery_def: mystery?.definition || "",
-                mystery_auto: $("#mystery-auto").checked};
+                mystery_auto: $("#mystery-auto").checked, build_bonus: +$("#plan-bonus").value || 0};
   let d;
   try {
     const r = await fetch("/api/plan", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
@@ -1208,6 +1208,14 @@ async function planGo() {
     });
     out.append(box);
   }
+  const room = d.build_room;
+  if (room) {   // the building limit: no room = no tower or harvester words
+    const lim = room.sent ? `limit ${room.limit}` : `limit ${room.limit} incl. +${+$("#plan-bonus").value || 0} bonus`;
+    const held = room.held ? ` + ${room.held} held to place` : "";
+    out.append(el("div", room.left ? "hint" : "hint warn", room.left
+      ? `Buildings: ${room.placed} placed${held} of ${lim}: room for ${room.left} more. Plans with more tower/harvester words than that come last.`
+      : `Buildings: ${room.placed} placed${held} of ${lim}: no room, so tower and harvester words are left out (they'd only sit in inventory). Delete one in prep to free a slot.`));
+  }
   if ((d.quests_unknown || []).length) out.append(el("div", "hint warn", "Not aimed at (not recognised): " + d.quests_unknown.join(" · ")));
   out.append(el("div", "hint", "Value = letter points × length (the unit's stat budget). " +
     "\"After\" is the average from one free reroll of the tiles left, played as well as a quick search can." +
@@ -1221,6 +1229,7 @@ async function planGo() {
     const hits = w => (p.quest_hits?.[w] || []).length ? ` (${p.quest_hits[w].join(", ")})` : "";
     row.append(el("span", "pw", p.words.length ? "Play " + p.words.map(w => qw.has(w) ? w + "★" + hits(w) : w).join(" + ") : "Play nothing"),
                el("small", null, p.words.length ? `(${p.now}${q && p.q ? `, quest ${p.q}` : ""})` : ""));
+    if (p.over_limit) row.append(el("span", "warn", `· ${p.over_limit} building${p.over_limit > 1 ? "s" : ""} over the limit`));
     if (p.keep) row.append(el("span", null, `· keep ${p.keep} (stage it before rerolling)`));
     row.append(el("span", null, p.reroll ? `· reroll ${p.reroll} → ~${p.after}` : p.left ? "· keep the rest" : "· rack clear!"),
                el("b", null, `= ${p.total}`));
@@ -1271,6 +1280,9 @@ function mpRender() {
   if (d.active.length) out.append(el("div", "hint ok", "Meta words now: " +
     d.active.map(a => `${a.word} (${a.dir}, ~${a.gain})`).join(" · ")));
   if (!d.plans.length) out.append(el("div", "hint", "No line on the map can make a meta word with that many new buildings."));
+  const room = d.build_room;
+  if (room && room.placed >= room.limit)
+    out.append(el("div", "hint warn", `At the building limit (${room.placed} of ${room.limit}): nothing new can be placed until you delete a building in prep (its modifiers come back).`));
   if (d.held.length) {   // where each held tower or harvester can go (always shown)
     const box = el("div", "mp-next mp-inv", "Place from inventory: ");
     const letters = [...new Set(d.held.map(h => h[0].toUpperCase()))];
@@ -1388,6 +1400,7 @@ $("#plan-go").onclick = planGo;
 $("#plan-close").onclick = () => $("#plan-box").classList.add("hidden");
 $$("#plan-minted, #plan-forced").forEach(c => c.addEventListener("change", () => { sendPrefs(); planGo(); }));
 $("#plan-rank").addEventListener("change", () => { save(); planGo(); });
+$("#plan-bonus").addEventListener("change", () => { save(); sendPrefs(); planGo(); });
 $("#board-go").onclick = boardCheck;
 $("#board-load").onclick = boardLoad;
 $("#board-in").addEventListener("input", save);
